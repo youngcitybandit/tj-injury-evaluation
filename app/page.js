@@ -485,7 +485,9 @@ function FatigueScoring({ data, wsId }) {
   const [selId, setSelId] = useState(null);
   const [report, setReport] = useState('');
   const [reportLoading, setReportLoading] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const selected = list.find((f) => f.pitcher_id === selId);
+  const flagged = list.filter((f) => ['EXTREME', 'HIGH'].includes(f.latest_category) || f.season_peak >= 60);
 
   const genReport = async () => {
     if (!selected) return;
@@ -496,19 +498,35 @@ function FatigueScoring({ data, wsId }) {
     setReportLoading(false);
   };
 
-  const exportPdf = async () => {
-    if (!selected) return;
-    const sel = selected;
-    const jsPDF = await ensureJsPDF();
-    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const CAT_FILL_PDF = { EXTREME: [239, 68, 68], HIGH: [249, 115, 22], MODERATE: [234, 179, 8], LOW: [132, 204, 22], MINIMAL: [34, 197, 94], NONE: [156, 163, 175], 'NO DATA': [156, 163, 175] };
+
+  const drawChart = (doc, timeline, x, y, w, h) => {
+    doc.setDrawColor(203, 213, 225); doc.setLineWidth(0.5);
+    doc.line(x, y, x, y + h); doc.line(x, y + h, x + w, y + h);
+    const yFor = (s) => y + h - (s / 100) * h;
+    doc.setLineDashPattern([2, 2], 0);
+    doc.setDrawColor(239, 68, 68); doc.line(x, yFor(80), x + w, yFor(80));
+    doc.setDrawColor(249, 115, 22); doc.line(x, yFor(60), x + w, yFor(60));
+    doc.setLineDashPattern([], 0);
+    doc.setFontSize(7); doc.setTextColor(120);
+    doc.text('80', x - 14, yFor(80) + 3); doc.text('60', x - 14, yFor(60) + 3); doc.text('0', x - 12, y + h + 3);
+    const n = timeline.length || 1; const gp = 3; const bw = Math.max(2, (w - gp * (n + 1)) / n);
+    timeline.forEach((g, i) => {
+      const bx = x + gp + i * (bw + gp);
+      const bh = (g.score / 100) * h;
+      const c = CAT_FILL_PDF[g.category] || CAT_FILL_PDF.NONE;
+      doc.setFillColor(c[0], c[1], c[2]);
+      doc.rect(bx, y + h - bh, bw, Math.max(0.6, bh), 'F');
+      if (n <= 16) { doc.setTextColor(120); doc.setFontSize(6); doc.text(String(g.game_date).slice(5), bx, y + h + 10); }
+    });
+  };
+
+  const writePitcher = (doc, sel, rep) => {
     const M = 40; const W = doc.internal.pageSize.getWidth(); const PH = doc.internal.pageSize.getHeight();
     let y = 84;
     const line = (text, size = 10, style = 'normal', gap = 13) => {
       doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(20);
-      doc.splitTextToSize(String(text), W - M * 2).forEach((t) => {
-        if (y > PH - M) { doc.addPage(); y = M; }
-        doc.text(t, M, y); y += gap;
-      });
+      doc.splitTextToSize(String(text), W - M * 2).forEach((t) => { if (y > PH - M) { doc.addPage(); y = M; } doc.text(t, M, y); y += gap; });
     };
     const gap = () => { y += 6; };
     doc.setFillColor(15, 23, 42); doc.rect(0, 0, W, 60, 'F');
@@ -517,7 +535,12 @@ function FatigueScoring({ data, wsId }) {
     line(`${sel.pitcher}  (MLBID ${sel.pitcher_id})`, 14, 'bold', 18);
     line(`Generated ${new Date().toLocaleString()}`, 9, 'normal', 14);
     line(`Games ${sel.games} · Pitches ${sel.pitches} · Latest ${sel.latest_game} score ${sel.latest_score} (${sel.latest_category}) · Season peak ${sel.season_peak}`, 10, 'normal', 16);
-    gap(); line('Biomechanical Breakdown', 12, 'bold', 16);
+    gap(); line('Game Fatigue Score Timeline', 12, 'bold', 16);
+    const ch = 130;
+    if (y + ch > PH - M) { doc.addPage(); y = M; }
+    drawChart(doc, sel.timeline, M + 18, y, W - M * 2 - 18, ch);
+    y += ch + 22;
+    line('Biomechanical Breakdown', 12, 'bold', 16);
     sel.drivers.forEach((d, i) => line(`${i + 1}. ${d.label} — ${d.flags} flags (${d.share}%), ${d.games_present} games`, 10));
     gap(); line('Fatigue by Pitch Type', 12, 'bold', 16);
     sel.pitch_types.forEach((p) => line(`${p.pitch_name} (${p.pitch_type}) — ${p.flagged}/${p.total} flagged (${p.flag_rate}%)`, 10));
@@ -530,11 +553,26 @@ function FatigueScoring({ data, wsId }) {
       line(`${sel.lead_up.high_count} of last ${sel.lead_up.total} appearances at HIGH or above.`, 10, 'normal', 14);
       sel.lead_up.alerts.forEach((a) => line(`- ${a.date}: ${a.alert}`, 9, 'normal', 12));
     }
-    if (report) {
-      gap(); line('AI Injury-Risk Report (Claude)', 12, 'bold', 16);
-      line(report.replace(/\*\*/g, '').replace(/^#+\s*/gm, ''), 10, 'normal', 13);
-    }
-    doc.save(`${sel.pitcher.replace(/[^a-z0-9]/gi, '_')}_fatigue_report.pdf`);
+    if (rep) { gap(); line('AI Injury-Risk Report (Claude)', 12, 'bold', 16); line(rep.replace(/\*\*/g, '').replace(/^#+\s*/gm, ''), 10, 'normal', 13); }
+  };
+
+  const exportPdf = async () => {
+    if (!selected) return;
+    const jsPDF = await ensureJsPDF();
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    writePitcher(doc, selected, report);
+    doc.save(`${selected.pitcher.replace(/[^a-z0-9]/gi, '_')}_fatigue_report.pdf`);
+  };
+
+  const exportAllFlagged = async () => {
+    if (!flagged.length) return;
+    setBulkBusy(true);
+    try {
+      const jsPDF = await ensureJsPDF();
+      const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+      flagged.forEach((f, idx) => { if (idx > 0) doc.addPage(); writePitcher(doc, f, ''); });
+      doc.save(`flagged_pitchers_fatigue_reports_${flagged.length}.pdf`);
+    } finally { setBulkBusy(false); }
   };
 
   if (list.length === 0) return <EmptyState msg="Upload pitch-history data (or load the Angel Zerpa preset) to see fatigue scoring." />;
@@ -543,8 +581,15 @@ function FatigueScoring({ data, wsId }) {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Fatigue Scoring by Pitcher</CardTitle>
-          <CardDescription>Per-pitch fatigue vs pitch-type-specific rolling 3-game baselines. Weights: velocity 25%, spin 25%, release drift 25%, extension 15%, breaking-ball mix decline 10%. Click a pitcher for their timeline.</CardDescription>
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div>
+              <CardTitle>Fatigue Scoring by Pitcher</CardTitle>
+              <CardDescription>Per-pitch fatigue vs pitch-type-specific rolling 3-game baselines. Weights: velocity 25%, spin 25%, release drift 25%, extension 15%, breaking-ball mix decline 10%. Click a pitcher for their timeline.</CardDescription>
+            </div>
+            <Button variant="outline" className="shrink-0" disabled={bulkBusy || flagged.length === 0} onClick={exportAllFlagged}>
+              {bulkBusy ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Download className="h-4 w-4 mr-1" />} Export All Flagged ({flagged.length})
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           <div className="rounded-md border overflow-x-auto">

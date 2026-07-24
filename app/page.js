@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import {
   Activity, AlertTriangle, TrendingDown, Upload, Users, Stethoscope, Database,
   ExternalLink, Sparkles, Send, Loader2, FileSpreadsheet, Trash2, RefreshCw, Bot,
-  Pencil, Plus, X, Download,
+  Pencil, Plus, X, Download, Clock,
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, Cell,
@@ -46,6 +46,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null);
   const [batchResults, setBatchResults] = useState(null);
+  const [uploadLog, setUploadLog] = useState([]);
+  const [dragging, setDragging] = useState(false);
   const batchRef = useRef(null);
   const [sheetUrl, setSheetUrl] = useState('');
   const [savedSheet, setSavedSheet] = useState('');
@@ -75,10 +77,22 @@ export default function App() {
     } catch (e) { /* ignore */ }
   };
 
+  const fetchUploads = async (id = wsId) => {
+    try {
+      const r = await (await fetch('/api/uploads', { headers: { 'x-workspace-id': id } })).json();
+      setUploadLog(r.uploads || []);
+    } catch (e) { /* ignore */ }
+  };
+
+  const clearLog = async () => {
+    await api('uploads/clear', { method: 'POST', body: '{}' });
+    fetchUploads();
+  };
+
   useEffect(() => {
     const id = getWorkspaceId();
     setWsId(id);
-    Promise.all([refresh(id), loadSettings(id)]).finally(() => setLoading(false));
+    Promise.all([refresh(id), loadSettings(id), fetchUploads(id)]).finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -105,9 +119,40 @@ export default function App() {
       }
       const parts = Object.entries(totals).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`).join(', ');
       setStatus({ type: 'ok', msg: `Done. Imported ${parts || 'no records'} from ${files.length} file(s).` });
-      await refresh();
+      await Promise.all([refresh(), fetchUploads()]);
     } catch (e) { setStatus({ type: 'error', msg: e.message }); }
     setBusy(false);
+  };
+
+  // Extract files from a drag-drop, including whole folders.
+  const filesFromDrop = async (dt) => {
+    const readEntry = (entry) => new Promise((resolve) => {
+      if (!entry) return resolve([]);
+      if (entry.isFile) return entry.file((f) => resolve([f]), () => resolve([]));
+      if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const acc = [];
+        const readBatch = () => reader.readEntries(async (entries) => {
+          if (!entries.length) { const nested = await Promise.all(acc.map(readEntry)); resolve(nested.flat()); }
+          else { acc.push(...entries); readBatch(); }
+        }, () => resolve([]));
+        readBatch();
+      } else resolve([]);
+    });
+    const items = dt.items ? Array.from(dt.items) : [];
+    const entries = items.map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null)).filter(Boolean);
+    let files = [];
+    if (entries.length) { const nested = await Promise.all(entries.map(readEntry)); files = nested.flat(); }
+    else files = Array.from(dt.files || []);
+    return files.filter((f) => /\.csv$/i.test(f.name));
+  };
+
+  const onDrop = async (e) => {
+    e.preventDefault(); setDragging(false);
+    if (busy) return;
+    const files = await filesFromDrop(e.dataTransfer);
+    if (!files.length) { setStatus({ type: 'error', msg: 'No .csv files found in the dropped items.' }); return; }
+    uploadFiles(files);
   };
 
   const handleBatch = (fileList) => uploadFiles(fileList);
@@ -170,9 +215,14 @@ export default function App() {
             </div>
           </CardHeader>
           <CardContent className="space-y-6">
-            <div className="rounded-lg border-2 border-dashed border-primary/40 p-4 bg-primary/5 space-y-3">
-              <div className="flex items-center gap-2 text-sm font-medium"><Upload className="h-4 w-4" /> Batch Upload — select many CSVs at once (type auto-detected)</div>
-              <p className="text-xs text-muted-foreground">Pick multiple files in one go. Each file is auto-detected as injury, game/pitch, or season-stats data and imported with de-duplication. Great for lots of files.</p>
+            <div
+              onDragOver={(e) => { e.preventDefault(); if (!dragging) setDragging(true); }}
+              onDragLeave={(e) => { e.preventDefault(); setDragging(false); }}
+              onDrop={onDrop}
+              className={`rounded-lg border-2 border-dashed p-4 space-y-3 transition-colors ${dragging ? 'border-primary bg-primary/10 ring-2 ring-primary/40' : 'border-primary/40 bg-primary/5'}`}
+            >
+              <div className="flex items-center gap-2 text-sm font-medium"><Upload className="h-4 w-4" /> Batch Upload — drag &amp; drop files or a folder here, or select many CSVs (type auto-detected)</div>
+              <p className="text-xs text-muted-foreground">{dragging ? 'Release to import all CSV files…' : 'Drop a whole folder of CSVs, or click below to choose multiple files. Each file is auto-detected as injury, game/pitch, or season-stats data and imported with de-duplication.'}</p>
               <Input ref={batchRef} type="file" accept=".csv,text/csv" multiple disabled={busy} onChange={(e) => { const fl = e.target.files; if (fl && fl.length) uploadFiles(fl); e.target.value = ''; }} />
               {batchResults && batchResults.length > 0 && (
                 <div className="max-h-48 overflow-y-auto rounded-md border bg-background divide-y">
@@ -222,6 +272,36 @@ export default function App() {
             )}
           </CardContent>
         </Card>
+
+        {uploadLog.length > 0 && (
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2"><Clock className="h-5 w-5" /> Upload History</CardTitle>
+                <CardDescription>Log of every file imported into this workspace ({uploadLog.length})</CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={busy} onClick={clearLog}><Trash2 className="h-4 w-4 mr-1" /> Clear log</Button>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-md border overflow-x-auto max-h-72 overflow-y-auto">
+                <Table>
+                  <TableHeader><TableRow><TableHead>File</TableHead><TableHead>Type</TableHead><TableHead className="text-center">Rows</TableHead><TableHead>Status</TableHead><TableHead>When</TableHead></TableRow></TableHeader>
+                  <TableBody>
+                    {uploadLog.map((u, i) => (
+                      <TableRow key={u.id || i}>
+                        <TableCell className="font-medium">{u.name}</TableCell>
+                        <TableCell>{u.type ? <Badge variant="secondary">{u.type}</Badge> : <span className="text-muted-foreground">—</span>}</TableCell>
+                        <TableCell className="text-center">{u.count}</TableCell>
+                        <TableCell>{u.error ? <Badge variant="outline" className="text-red-600 border-red-200">{u.error}</Badge> : <Badge className="bg-green-100 text-green-800">imported</Badge>}</TableCell>
+                        <TableCell className="text-sm text-muted-foreground whitespace-nowrap">{new Date(u.ts).toLocaleString()}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {loading ? (
           <div className="flex items-center justify-center py-20 text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin mr-2" /> Loading…</div>

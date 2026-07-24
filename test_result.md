@@ -140,6 +140,20 @@ backend:
         -working: "NA"
         -agent: "main"
         -comment: "New endpoints POST /api/record/create, /api/record/update, /api/record/delete. Records keyed by workspaceId+id (uuid). normalizeRecord coerces numeric fields per type."
+  - task: "Upload history log (POST /api/upload/batch logs each file; GET /api/uploads; POST /api/uploads/clear)"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Each batch upload writes one 'uploads' doc per file {name,type,count,error,ts}. GET /api/uploads returns newest-first. POST /api/uploads/clear clears log. /api/clear also clears the log."
+        -working: true
+        -agent: "testing"
+        -comment: "UPLOAD HISTORY LOG FULLY TESTED - ALL 6 TEST CASES PASSED (6/6): ✅ Test 1 (Empty initially): GET /api/uploads returns {uploads:[]} after workspace clear. ✅ Test 2 (Logging on batch upload): POST /api/upload/batch with 3 files (inj.csv, pit.csv, bad.csv) correctly logs all files. Each entry has required fields (name, type, count, error, ts). inj.csv logged as type='injuries'/count=1/error=null, pit.csv as type='pitches'/count=1/error=null, bad.csv as type=null/count=0/error='Could not detect CSV type'. Entries ordered by ts descending. ✅ Test 3 (Accumulation): Second batch upload (inj2.csv) accumulated to 4 total log entries, newest entry (inj2.csv) appears first. ✅ Test 4 (Clear log only): POST /api/uploads/clear returns {cleared:true}, GET /api/uploads returns empty array, BUT data remains intact (GET /api/analysis shows injuries=2, pitches=1). Critical behavior verified: clearing log does NOT delete imported data. ✅ Test 5 (Full clear also clears log): DELETE /api/clear clears both log (GET /api/uploads returns empty) AND data (GET /api/analysis shows all counts=0). ✅ Test 6 (Workspace isolation): GET /api/uploads with x-workspace-id='hist_qa_other' returns independent empty log. All upload history log features working correctly."
   - task: "Batch CSV upload (POST /api/upload/batch) with auto type detection + idempotent bulk dedupe"
     implemented: true
     working: true
@@ -216,7 +230,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 8
+  test_sequence: 9
   run_ui: true
 
 test_plan:
@@ -447,3 +461,14 @@ agent_communication:
       - GET /api/analysis: 200 in 16-19ms
       
       BUG FIX WORKING AS INTENDED. No critical issues found. Ready for user acceptance.
+    -agent: "testing"
+    -comment: >
+      UPLOAD HISTORY LOG TESTING COMPLETE (test_sequence: 9) - ALL 6 TEST CASES PASSED (6/6):
+      ✅ Test Case 1 (Empty initially): GET /api/uploads returns {uploads:[]} after workspace clear
+      ✅ Test Case 2 (Logging on batch upload): POST /api/upload/batch with 3 files correctly logs each file with fields (name, type, count, error, ts). Auto-detection working: inj.csv→injuries, pit.csv→pitches, bad.csv→null with error. Entries ordered by ts descending.
+      ✅ Test Case 3 (Accumulation): Log accumulates across uploads (4 total entries), newest first
+      ✅ Test Case 4 (Clear log only): POST /api/uploads/clear clears log BUT data remains (injuries=2, pitches=1 verified via GET /api/analysis). CRITICAL: clearing log does NOT delete imported data.
+      ✅ Test Case 5 (Full clear): DELETE /api/clear clears both log AND data (all counts=0)
+      ✅ Test Case 6 (Workspace isolation): Independent logs per workspace verified
+      
+      All upload history log endpoints working correctly. No critical issues found.

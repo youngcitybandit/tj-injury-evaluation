@@ -112,6 +112,10 @@ export async function GET(request, { params }) {
       const s = await db.collection('settings').findOne({ workspaceId }, { projection: { _id: 0 } });
       return json({ sheetUrl: s?.sheetUrl || '', lastSynced: s?.lastSynced || null });
     }
+    if (route === 'uploads') {
+      const log = await db.collection('uploads').find({ workspaceId }, { projection: { _id: 0 } }).sort({ ts: -1 }).limit(300).toArray();
+      return json({ uploads: log });
+    }
     return json({ error: 'Not found' }, 404);
   } catch (e) {
     console.error('GET error', route, e);
@@ -156,6 +160,9 @@ export async function POST(request, { params }) {
       for (const t of ['injuries', 'stats', 'pitches']) {
         if (buckets[t].length) totals[t] = await storeBatch(db, workspaceId, t, buckets[t]);
       }
+      const ts = new Date().toISOString();
+      const historyDocs = results.map((r) => ({ id: uuidv4(), workspaceId, name: r.name, type: r.type, count: r.count || 0, error: r.error || null, ts }));
+      if (historyDocs.length) await db.collection('uploads').insertMany(historyDocs);
       return json({ results, totals });
     }
 
@@ -207,6 +214,7 @@ export async function POST(request, { params }) {
         db.collection('injuries').deleteMany({ workspaceId }),
         db.collection('stats').deleteMany({ workspaceId }),
         db.collection('pitches').deleteMany({ workspaceId }),
+        db.collection('uploads').deleteMany({ workspaceId }),
       ]);
       return json({ cleared: true });
     }
@@ -235,6 +243,11 @@ export async function POST(request, { params }) {
       if (!id) return json({ error: 'Missing id' }, 400);
       const res = await db.collection(type).deleteOne({ workspaceId, id });
       return json({ deleted: res.deletedCount > 0 });
+    }
+
+    if (route === 'uploads/clear') {
+      await db.collection('uploads').deleteMany({ workspaceId });
+      return json({ cleared: true });
     }
 
     if (route === 'ai/report') {
@@ -288,6 +301,7 @@ export async function DELETE(request, { params }) {
         db.collection('injuries').deleteMany({ workspaceId }),
         db.collection('stats').deleteMany({ workspaceId }),
         db.collection('pitches').deleteMany({ workspaceId }),
+        db.collection('uploads').deleteMany({ workspaceId }),
       ]);
       return json({ cleared: true });
     }

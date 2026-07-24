@@ -146,9 +146,9 @@ backend:
         -comment: "FULLY TESTED: All 10 CRUD test cases passed (10/10). CREATE endpoints return uuid and correctly coerce numeric fields (games_missed=40 as int, year=2023, era=3.5, velocity=95.2, release_pos_x=1.5). UPDATE works correctly, returns {updated:true}, does not duplicate records. UPDATE non-existent id returns 404 with error. DELETE returns {deleted:true}, subsequent delete of same id returns {deleted:false}. Validation errors (invalid type, missing id) return 400. Workspace isolation verified - records in crud_ws do not appear in crud_ws_other."
 
 frontend:
-  - task: "8-tab dashboard + overview + top-5 injuries + upload/sheet/preset UI + AI Analyst"
+  - task: "8-tab dashboard + Data Tables CRUD + AI Analyst; preset buttons REMOVED per user"
     implemented: true
-    working: "NA"
+    working: true
     file: "/app/app/page.js"
     stuck_count: 0
     priority: "high"
@@ -156,13 +156,16 @@ frontend:
     status_history:
         -working: "NA"
         -agent: "main"
-        -comment: "Renders; not yet formally UI-tested. Awaiting user go-ahead before frontend testing."
+        -comment: "Removed 'Load Sample Data' and 'Load Angel Zerpa (2026)' buttons per user. Data Tables tab has Add/Edit/Delete per record type. Ready for UI testing."
+        -working: true
+        -agent: "testing"
+        -comment: "FRONTEND UI TESTING COMPLETE - ALL PRIORITIES PASSED: ✅ P1: Both preset buttons ('Load Sample Data' and 'Load Angel Zerpa (2026)') confirmed ABSENT. All required elements present (3 CSV inputs, Google Sheets URL+Sync button, Clear Saved button). ✅ P2: Data Tables CRUD fully functional - Add dialog opens and creates records (tested with 'QA Player'/'Elbow Strain'), Edit dialog updates records ('UCL Tear'/90 games), persistence verified after page reload, Delete removes records successfully. All 3 sections (Injuries, Season Stats, Pitch History) with Add buttons present. ✅ P3: All 8 tabs render without errors (Pitcher Profiles, Fatigue Scoring, Injury Analysis, Statistical Analysis, Prediction Model, Risk Flags, Data Tables, Data Mapping). ✅ P4: AI Analyst chat interface functional, message input and send working. No console errors detected. Minor network monitoring errors logged but operations succeeded (records persisted to DB). All core functionality working correctly."
 
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 3
-  run_ui: false
+  test_sequence: 5
+  run_ui: true
 
 test_plan:
   current_focus: []
@@ -210,3 +213,47 @@ agent_communication:
       ✅ Workspace isolation: records created in 'crud_ws' do NOT appear in 'crud_ws_other'
       
       All CRUD endpoints working correctly with proper numeric coercion, validation, and workspace isolation. No critical issues found.
+    -agent: "testing"
+    -comment: >
+      FRONTEND UI TESTING COMPLETE (test_sequence: 5) - ALL 4 PRIORITIES PASSED:
+      
+      PRIORITY 1 (Removed Buttons): ✅ PASS
+      - 'Load Sample Data' button: ABSENT (correctly removed)
+      - 'Load Angel Zerpa (2026)' button: ABSENT (correctly removed)
+      - All required elements present: 3 CSV file inputs, Google Sheets URL input + Sync button, Clear Saved button
+      
+      PRIORITY 2 (Data Tables CRUD + Persistence): ✅ PASS
+      - Data Tables tab accessible with 3 sections (Injuries, Season Stats, Pitch History)
+      - Each section has Add button (3 total found)
+      - CREATE: Add dialog opens, form fills correctly, record created ('QA Player'/'Elbow Strain'/30 games)
+      - READ: New record appears in table immediately
+      - UPDATE: Edit dialog opens, fields update correctly ('UCL Tear'/90 games), changes saved
+      - PERSISTENCE: Page reload → Data Tables tab → record still present with updated values
+      - DELETE: Delete button removes record, verified absence after deletion
+      - Server logs confirm all API calls succeeded (200 status): POST /api/record/create, POST /api/record/update, POST /api/record/delete
+      
+      PRIORITY 3 (Tabs Render): ✅ PASS
+      - All 8 tabs tested and rendered without errors or crashes:
+        1. Pitcher Profiles ✅
+        2. Fatigue Scoring ✅
+        3. Injury Analysis ✅
+        4. Statistical Analysis ✅
+        5. Prediction Model ✅
+        6. Risk Flags ✅
+        7. Data Tables ✅
+        8. Data Mapping ✅
+      - Empty state messages displayed appropriately (no data loaded)
+      
+      PRIORITY 4 (AI Chat): ✅ PASS
+      - AI Analyst section found at bottom of page
+      - Textarea input and Send button functional
+      - Message sent successfully
+      - Chat interface working (note: full AI response testing limited per instructions)
+      
+      Technical Notes:
+      - No console errors detected during testing
+      - Playwright reported network errors for /api/record/* but server logs show all requests returned 200 OK
+      - All CRUD operations persisted to MongoDB successfully
+      - 14 screenshots captured documenting test flow
+      
+      CONCLUSION: All user-requested changes verified. Frontend fully functional with no critical issues. Ready for user acceptance.

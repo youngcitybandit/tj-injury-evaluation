@@ -155,9 +155,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" disabled={busy} onClick={() => loadPreset('sample/load', 'Sample data')}>Load Sample Data</Button>
-              <Button variant="secondary" disabled={busy} onClick={() => loadPreset('preset/load', 'Angel Zerpa (2026)')}>Load Angel Zerpa (2026)</Button>
+            <div className="flex flex-wrap gap-2 items-center min-h-[8px]">
               {busy && <span className="inline-flex items-center text-sm text-muted-foreground"><Loader2 className="h-4 w-4 mr-1 animate-spin" /> Working…</span>}
             </div>
 

@@ -103,24 +103,39 @@ export default function App() {
     if (!forcedType) setBatchResults([]);
     const all = [];
     const totals = { injuries: 0, stats: 0, pitches: 0 };
-    const CHUNK = 6;
-    try {
-      for (let i = 0; i < files.length; i += CHUNK) {
-        const group = files.slice(i, i + CHUNK);
-        const payload = await Promise.all(group.map(async (f) => ({ name: f.name, csv: await f.text(), ...(forcedType ? { type: forcedType } : {}) })));
-        const r = await api('upload/batch', { method: 'POST', body: JSON.stringify({ files: payload }) });
-        if (r.error) group.forEach((f) => all.push({ name: f.name, error: r.error }));
-        else {
-          all.push(...r.results);
-          ['injuries', 'stats', 'pitches'].forEach((k) => { totals[k] += r.totals?.[k] || 0; });
-        }
-        if (!forcedType) setBatchResults([...all]);
-        if (files.length > 1) setStatus({ type: 'ok', msg: `Uploading… ${Math.min(i + CHUNK, files.length)}/${files.length} files` });
+    const MAX_BYTES = 1500000;
+    let done = 0;
+    const sendGroup = async (payload) => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { return await api('upload/batch', { method: 'POST', body: JSON.stringify({ files: payload }) }); }
+        catch (e) { if (attempt === 2) throw e; await new Promise((r) => setTimeout(r, 3000)); }
       }
+    };
+    try {
+      let group = []; let bytes = 0;
+      const flush = async () => {
+        if (!group.length) return;
+        const r = await sendGroup(group);
+        if (r?.error) group.forEach((f) => all.push({ name: f.name, error: r.error }));
+        else if (r) { all.push(...r.results); ['injuries', 'stats', 'pitches'].forEach((k) => { totals[k] += r.totals?.[k] || 0; }); }
+        done += group.length;
+        if (!forcedType) setBatchResults([...all]);
+        setStatus({ type: 'ok', msg: `Uploading… ${done}/${files.length} files` });
+        group = []; bytes = 0;
+      };
+      for (const f of files) {
+        const csv = await f.text();
+        if (bytes > 0 && bytes + csv.length > MAX_BYTES) await flush();
+        group.push({ name: f.name, csv, ...(forcedType ? { type: forcedType } : {}) });
+        bytes += csv.length;
+        if (bytes > MAX_BYTES) await flush();
+      }
+      await flush();
       const parts = Object.entries(totals).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`).join(', ');
-      setStatus({ type: 'ok', msg: `Done. Imported ${parts || 'no records'} from ${files.length} file(s).` });
+      const errs = all.filter((r) => r.error).length;
+      setStatus({ type: errs && !parts ? 'error' : 'ok', msg: `Done. Imported ${parts || 'no records'} from ${files.length} file(s)${errs ? ` — ${errs} file(s) had issues (see list).` : '.'}` });
       await Promise.all([refresh(), fetchUploads()]);
-    } catch (e) { setStatus({ type: 'error', msg: e.message }); }
+    } catch (e) { setStatus({ type: 'error', msg: `Upload failed: ${e.message}. Try fewer files at a time.` }); }
     setBusy(false);
   };
 

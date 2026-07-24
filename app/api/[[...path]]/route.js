@@ -43,8 +43,11 @@ async function storeRecords(db, workspaceId, type, records) {
   if (type === 'injuries') {
     const coll = db.collection('injuries');
     for (const r of records) {
+      const filter = r.pitcher_id
+        ? { workspaceId, pitcher_id: r.pitcher_id, injury_date: r.injury_date, injury_type: r.injury_type }
+        : { workspaceId, pitcher_name: r.pitcher_name, injury_date: r.injury_date, injury_type: r.injury_type };
       await coll.updateOne(
-        { workspaceId, pitcher_id: r.pitcher_id, injury_date: r.injury_date, injury_type: r.injury_type },
+        filter,
         { $set: { ...r, workspaceId }, $setOnInsert: { id: uuidv4() } },
         { upsert: true },
       );
@@ -66,7 +69,9 @@ async function storeRecords(db, workspaceId, type, records) {
 async function storeBatch(db, workspaceId, type, records) {
   if (!records.length) return 0;
   const keyFor = (r) => {
-    if (type === 'injuries') return { workspaceId, pitcher_id: r.pitcher_id, injury_date: r.injury_date, injury_type: r.injury_type };
+    if (type === 'injuries') return r.pitcher_id
+      ? { workspaceId, pitcher_id: r.pitcher_id, injury_date: r.injury_date, injury_type: r.injury_type }
+      : { workspaceId, pitcher_name: r.pitcher_name, injury_date: r.injury_date, injury_type: r.injury_type };
     if (type === 'stats') return { workspaceId, pitcher_id: r.pitcher_id, year: r.year };
     return { workspaceId, pitcher_id: r.pitcher_id, game_date: r.game_date, pitch_no: r.pitch_no };
   };

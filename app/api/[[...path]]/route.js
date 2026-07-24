@@ -1,104 +1,238 @@
-import { MongoClient } from 'mongodb'
-import { v4 as uuidv4 } from 'uuid'
-import { NextResponse } from 'next/server'
+import { NextResponse } from 'next/server';
+import { v4 as uuidv4 } from 'uuid';
+import fs from 'fs/promises';
+import path from 'path';
+import { getDb } from '@/lib/mongodb';
+import { mapCSV } from '@/lib/csv';
+import { computeAnalysis } from '@/lib/fatigue';
+import { LlmChat, UserMessage } from 'emergentintegrations';
 
-// MongoDB connection
-let client
-let db
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-async function connectToMongo() {
-  if (!client) {
-    client = new MongoClient(process.env.MONGO_URL)
-    await client.connect()
-    db = client.db(process.env.DB_NAME)
-  }
-  return db
-}
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, x-workspace-id',
+};
 
-// Helper function to handle CORS
-function handleCORS(response) {
-  response.headers.set('Access-Control-Allow-Origin', process.env.CORS_ORIGINS || '*')
-  response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-  response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  response.headers.set('Access-Control-Allow-Credentials', 'true')
-  return response
-}
+const json = (data, status = 200) => NextResponse.json(data, { status, headers: CORS });
 
-// OPTIONS handler for CORS
 export async function OPTIONS() {
-  return handleCORS(new NextResponse(null, { status: 200 }))
+  return new NextResponse(null, { status: 204, headers: CORS });
 }
 
-// Route handler function
-async function handleRoute(request, { params }) {
-  const { path = [] } = await params
-  const route = `/${path.join('/')}`
-  const method = request.method
+function ws(request) {
+  return request.headers.get('x-workspace-id') || 'default';
+}
 
+async function storeRecords(db, workspaceId, type, records) {
+  if (type === 'pitches') {
+    const coll = db.collection('pitches');
+    const byPitcher = {};
+    for (const r of records) {
+      const key = r.pitcher_id || r.pitcher_name;
+      (byPitcher[key] = byPitcher[key] || []).push(r);
+    }
+    for (const [key, rows] of Object.entries(byPitcher)) {
+      await coll.deleteMany({ workspaceId, $or: [{ pitcher_id: rows[0].pitcher_id || '__none__' }, { pitcher_name: rows[0].pitcher_name || '__none__' }] });
+      await coll.insertMany(rows.map((r) => ({ id: uuidv4(), workspaceId, ...r })));
+    }
+    return records.length;
+  }
+  if (type === 'injuries') {
+    const coll = db.collection('injuries');
+    for (const r of records) {
+      await coll.updateOne(
+        { workspaceId, pitcher_id: r.pitcher_id, injury_date: r.injury_date, injury_type: r.injury_type },
+        { $set: { ...r, workspaceId }, $setOnInsert: { id: uuidv4() } },
+        { upsert: true },
+      );
+    }
+    return records.length;
+  }
+  const coll = db.collection('stats');
+  for (const r of records) {
+    await coll.updateOne(
+      { workspaceId, pitcher_id: r.pitcher_id, year: r.year },
+      { $set: { ...r, workspaceId }, $setOnInsert: { id: uuidv4() } },
+      { upsert: true },
+    );
+  }
+  return records.length;
+}
+
+async function loadWorkspaceData(db, workspaceId) {
+  const [injuries, stats, pitches] = await Promise.all([
+    db.collection('injuries').find({ workspaceId }, { projection: { _id: 0 } }).toArray(),
+    db.collection('stats').find({ workspaceId }, { projection: { _id: 0 } }).toArray(),
+    db.collection('pitches').find({ workspaceId }, { projection: { _id: 0 } }).toArray(),
+  ]);
+  return { injuries, stats, pitches };
+}
+
+function sheetCsvUrl(id, tab) {
+  return `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
+}
+
+export async function GET(request, { params }) {
+  const { path: p = [] } = await params;
+  const route = (p || []).join('/');
   try {
-    const db = await connectToMongo()
-
-    // Root endpoint - GET /api/root (since /api/ is not accessible with catch-all)
-    if (route === '/root' && method === 'GET') {
-      return handleCORS(NextResponse.json({ message: "Hello World" }))
+    if (route === '' || route === 'health') return json({ ok: true, model: 'claude-opus-4-8' });
+    const db = await getDb();
+    const workspaceId = ws(request);
+    if (route === 'analysis') {
+      const { injuries, stats, pitches } = await loadWorkspaceData(db, workspaceId);
+      const analysis = computeAnalysis(injuries, stats, pitches);
+      return json({ ...analysis, injuries, stats, pitches });
     }
-    // Root endpoint - GET /api/root (since /api/ is not accessible with catch-all)
-    if (route === '/' && method === 'GET') {
-      return handleCORS(NextResponse.json({ message: "Hello World" }))
+    if (route === 'data') {
+      const data = await loadWorkspaceData(db, workspaceId);
+      return json(data);
     }
-
-    // Status endpoints - POST /api/status
-    if (route === '/status' && method === 'POST') {
-      const body = await request.json()
-      
-      if (!body.client_name) {
-        return handleCORS(NextResponse.json(
-          { error: "client_name is required" }, 
-          { status: 400 }
-        ))
-      }
-
-      const statusObj = {
-        id: uuidv4(),
-        client_name: body.client_name,
-        timestamp: new Date()
-      }
-
-      await db.collection('status_checks').insertOne(statusObj)
-      return handleCORS(NextResponse.json(statusObj))
-    }
-
-    // Status endpoints - GET /api/status
-    if (route === '/status' && method === 'GET') {
-      const statusChecks = await db.collection('status_checks')
-        .find({})
-        .limit(1000)
-        .toArray()
-
-      // Remove MongoDB's _id field from response
-      const cleanedStatusChecks = statusChecks.map(({ _id, ...rest }) => rest)
-      
-      return handleCORS(NextResponse.json(cleanedStatusChecks))
-    }
-
-    // Route not found
-    return handleCORS(NextResponse.json(
-      { error: `Route ${route} not found` }, 
-      { status: 404 }
-    ))
-
-  } catch (error) {
-    console.error('API Error:', error)
-    return handleCORS(NextResponse.json(
-      { error: "Internal server error" }, 
-      { status: 500 }
-    ))
+    return json({ error: 'Not found' }, 404);
+  } catch (e) {
+    console.error('GET error', route, e);
+    return json({ error: e.message || 'Server error' }, 500);
   }
 }
 
-// Export all HTTP methods
-export const GET = handleRoute
-export const POST = handleRoute
-export const PUT = handleRoute
-export const DELETE = handleRoute
-export const PATCH = handleRoute
+export async function POST(request, { params }) {
+  const { path: p = [] } = await params;
+  const route = (p || []).join('/');
+  try {
+    const db = await getDb();
+    const workspaceId = ws(request);
+
+    if (route === 'upload') {
+      const { type, csv } = await request.json();
+      if (!['injuries', 'stats', 'pitches'].includes(type)) return json({ error: 'Invalid type' }, 400);
+      const { records, headers } = mapCSV(csv, type);
+      if (records.length === 0) return json({ error: `No valid rows found. Headers: ${headers.join(', ')}` }, 400);
+      const count = await storeRecords(db, workspaceId, type, records);
+      return json({ count, type, headers });
+    }
+
+    if (route === 'preset/load' || route === 'sample/load') {
+      const files = { injuries: 'zerpa-injury.csv', stats: 'zerpa-stats.csv', pitches: 'zerpa-pitch-history.csv' };
+      const result = {};
+      for (const [type, file] of Object.entries(files)) {
+        const text = await fs.readFile(path.join(process.cwd(), 'public', file), 'utf8');
+        const { records } = mapCSV(text, type);
+        result[type] = await storeRecords(db, workspaceId, type, records);
+      }
+      return json({ loaded: result, message: `Angel Zerpa data loaded: ${result.injuries} injury record, ${result.stats} season stat line, ${result.pitches} pitches.` });
+    }
+
+    if (route === 'sheet/sync') {
+      const { url } = await request.json();
+      const m = String(url || '').match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+      if (!m) return json({ error: 'Invalid Google Sheet URL' }, 400);
+      const id = m[1];
+      const tabMap = { injuries: ['injuries', 'injury', 'Injuries'], stats: ['stats', 'statistics', 'Stats', 'savant'], pitches: ['pitches', 'pitch_history', 'statcast', 'Pitches'] };
+      const result = {}; const errors = [];
+      for (const [type, tabs] of Object.entries(tabMap)) {
+        let done = false;
+        for (const tab of tabs) {
+          try {
+            const res = await fetch(sheetCsvUrl(id, tab));
+            if (!res.ok) continue;
+            const text = await res.text();
+            if (text.includes('<!DOCTYPE html') || text.trim() === '') continue;
+            const { records } = mapCSV(text, type);
+            if (records.length > 0) { result[type] = await storeRecords(db, workspaceId, type, records); done = true; break; }
+          } catch (err) { /* try next tab */ }
+        }
+        if (!done) errors.push(type);
+      }
+      if (Object.keys(result).length === 0) {
+        return json({ error: 'Could not read any tabs. Ensure the sheet is shared ("Anyone with the link") and has tabs named injuries, stats, pitches.' }, 400);
+      }
+      return json({ loaded: result, missing: errors });
+    }
+
+    if (route === 'clear') {
+      await Promise.all([
+        db.collection('injuries').deleteMany({ workspaceId }),
+        db.collection('stats').deleteMany({ workspaceId }),
+        db.collection('pitches').deleteMany({ workspaceId }),
+      ]);
+      return json({ cleared: true });
+    }
+
+    if (route === 'ai/report') {
+      const { pitcher_id } = await request.json();
+      const { injuries, stats, pitches } = await loadWorkspaceData(db, workspaceId);
+      const analysis = computeAnalysis(injuries, stats, pitches);
+      const pitcher = analysis.fatigue.find((f) => f.pitcher_id === pitcher_id) || analysis.fatigue[0];
+      if (!pitcher) return json({ error: 'No pitcher data available' }, 400);
+      const context = buildPitcherContext(pitcher);
+      const chat = new LlmChat(
+        process.env.EMERGENT_LLM_KEY,
+        `report-${workspaceId}-${pitcher.pitcher_id}`,
+        'You are an expert MLB pitching biomechanics and injury-prevention analyst. Write concise, professional scouting-style reports grounded ONLY in the provided fatigue data. Use short paragraphs and bullet points. Do not invent numbers.',
+      ).withModel('anthropic', 'claude-opus-4-8');
+      const reply = await chat.sendMessage(new UserMessage({
+        text: `Write an injury-risk & fatigue analysis report for the following pitcher. Cover: (1) overall fatigue trajectory, (2) primary biomechanical breakdown drivers, (3) which pitch types are breaking down and the first-signal sequence, (4) cadence/workload red flags, (5) a clear risk verdict and monitoring recommendations.\n\nDATA:\n${context}`,
+      }));
+      return json({ report: reply, pitcher: pitcher.pitcher });
+    }
+
+    if (route === 'ai/chat') {
+      const { sessionId, message } = await request.json();
+      if (!message) return json({ error: 'Missing message' }, 400);
+      const { injuries, stats, pitches } = await loadWorkspaceData(db, workspaceId);
+      const analysis = computeAnalysis(injuries, stats, pitches);
+      const summary = analysis.fatigue.map((f) => buildPitcherContext(f)).join('\n\n---\n\n') || 'No pitch data loaded yet.';
+      const chat = new LlmChat(
+        process.env.EMERGENT_LLM_KEY,
+        sessionId || `chat-${workspaceId}`,
+        `You are a helpful MLB pitcher fatigue & injury analyst assistant. Answer questions using ONLY the dataset context below. If asked about something not in the data, say so.\n\nDATASET CONTEXT:\n${summary}`,
+      ).withModel('anthropic', 'claude-opus-4-8');
+      const reply = await chat.sendMessage(new UserMessage({ text: message }));
+      return json({ reply, sessionId: sessionId || `chat-${workspaceId}` });
+    }
+
+    return json({ error: 'Not found' }, 404);
+  } catch (e) {
+    console.error('POST error', route, e);
+    return json({ error: e.message || 'Server error' }, 500);
+  }
+}
+
+export async function DELETE(request, { params }) {
+  const { path: p = [] } = await params;
+  const route = (p || []).join('/');
+  try {
+    const db = await getDb();
+    const workspaceId = ws(request);
+    if (route === 'clear') {
+      await Promise.all([
+        db.collection('injuries').deleteMany({ workspaceId }),
+        db.collection('stats').deleteMany({ workspaceId }),
+        db.collection('pitches').deleteMany({ workspaceId }),
+      ]);
+      return json({ cleared: true });
+    }
+    return json({ error: 'Not found' }, 404);
+  } catch (e) {
+    return json({ error: e.message || 'Server error' }, 500);
+  }
+}
+
+function buildPitcherContext(f) {
+  const lines = [];
+  lines.push(`Pitcher: ${f.pitcher} (MLBID ${f.pitcher_id})`);
+  lines.push(`Games analyzed: ${f.games}, total pitches: ${f.pitches}`);
+  lines.push(`Latest game ${f.latest_game}: score ${f.latest_score} (${f.latest_category}); season peak game score ${f.season_peak}.`);
+  lines.push('Biomechanical drivers (flags): ' + f.drivers.map((d) => `${d.label} ${d.flags} (${d.share}%)`).join('; '));
+  lines.push('Fatigue by pitch type: ' + f.pitch_types.map((p) => `${p.pitch_name} ${p.flagged}/${p.total} (${p.flag_rate}%)`).join('; '));
+  lines.push('First-signal sequence: ' + f.first_signals.map((s) => `${s.pitch_name}: ${s.sequence.map((q) => `${q.label} ${q.first_date}`).join(' -> ')}`).join(' | '));
+  lines.push('Game timeline: ' + f.timeline.map((g) => `${g.game_date}(${g.days_rest ?? '-'}d rest, ${g.total_pitches}p, score ${g.score} ${g.category})`).join(', '));
+  if (f.lead_up) {
+    lines.push(`Injury: ${f.lead_up.injury_type} on ${f.lead_up.injury_date}. ${f.lead_up.high_count} of last ${f.lead_up.total} appearances at HIGH or above.`);
+    if (f.lead_up.alerts.length) lines.push('Cadence alerts: ' + f.lead_up.alerts.map((a) => `${a.date}: ${a.alert}`).join('; '));
+  }
+  return lines.join('\n');
+}

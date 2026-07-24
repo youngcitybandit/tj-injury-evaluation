@@ -161,6 +161,32 @@ export async function POST(request, { params }) {
       return json({ cleared: true });
     }
 
+    if (route === 'record/create') {
+      const { type, record } = await request.json();
+      if (!['injuries', 'stats', 'pitches'].includes(type)) return json({ error: 'Invalid type' }, 400);
+      const doc = { id: uuidv4(), workspaceId, ...normalizeRecord(type, record) };
+      await db.collection(type).insertOne(doc);
+      const { _id, ...clean } = doc;
+      return json({ record: clean });
+    }
+
+    if (route === 'record/update') {
+      const { type, id, record } = await request.json();
+      if (!['injuries', 'stats', 'pitches'].includes(type)) return json({ error: 'Invalid type' }, 400);
+      if (!id) return json({ error: 'Missing id' }, 400);
+      const res = await db.collection(type).updateOne({ workspaceId, id }, { $set: normalizeRecord(type, record) });
+      if (res.matchedCount === 0) return json({ error: 'Record not found' }, 404);
+      return json({ updated: true });
+    }
+
+    if (route === 'record/delete') {
+      const { type, id } = await request.json();
+      if (!['injuries', 'stats', 'pitches'].includes(type)) return json({ error: 'Invalid type' }, 400);
+      if (!id) return json({ error: 'Missing id' }, 400);
+      const res = await db.collection(type).deleteOne({ workspaceId, id });
+      return json({ deleted: res.deletedCount > 0 });
+    }
+
     if (route === 'ai/report') {
       const { pitcher_id } = await request.json();
       const { injuries, stats, pitches } = await loadWorkspaceData(db, workspaceId);
@@ -221,8 +247,42 @@ export async function DELETE(request, { params }) {
   }
 }
 
-function buildPitcherContext(f) {
-  const lines = [];
+const numOrNull = (v) => {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const num = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const str = (v) => (v === null || v === undefined ? '' : String(v).trim());
+
+function normalizeRecord(type, r = {}) {
+  if (type === 'injuries') {
+    return {
+      pitcher_id: str(r.pitcher_id), pitcher_name: str(r.pitcher_name), injury_type: str(r.injury_type),
+      injury_date: str(r.injury_date), age_at_injury: num(r.age_at_injury), games_missed: num(r.games_missed),
+      severity: str(r.severity) || 'Unknown', position: str(r.position) || 'P', team: str(r.team),
+    };
+  }
+  if (type === 'stats') {
+    return {
+      pitcher_id: str(r.pitcher_id), pitcher_name: str(r.pitcher_name), year: num(r.year), age: num(r.age),
+      games: num(r.games), innings_pitched: num(r.innings_pitched), era: num(r.era), whip: num(r.whip),
+      strikeouts: num(r.strikeouts), walks: num(r.walks), hits_allowed: num(r.hits_allowed), home_runs: num(r.home_runs),
+      pitch_count_avg: num(r.pitch_count_avg), velocity_avg: num(r.velocity_avg), spin_rate_avg: num(r.spin_rate_avg),
+    };
+  }
+  return {
+    pitcher_id: str(r.pitcher_id), pitcher_name: str(r.pitcher_name), game_date: str(r.game_date),
+    game_type: r.game_type ? str(r.game_type) : null, pitch_type: str(r.pitch_type) || null,
+    velocity: numOrNull(r.velocity), spin_rate: numOrNull(r.spin_rate), release_pos_x: numOrNull(r.release_pos_x),
+    release_pos_z: numOrNull(r.release_pos_z), extension: numOrNull(r.extension), pitch_no: num(r.pitch_no) || 1,
+  };
+}
+
+function buildPitcherContext(f) {  const lines = [];
   lines.push(`Pitcher: ${f.pitcher} (MLBID ${f.pitcher_id})`);
   lines.push(`Games analyzed: ${f.games}, total pitches: ${f.pitches}`);
   lines.push(`Latest game ${f.latest_game}: score ${f.latest_score} (${f.latest_category}); season peak game score ${f.season_peak}.`);

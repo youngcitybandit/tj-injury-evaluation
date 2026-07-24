@@ -130,6 +130,20 @@ backend:
         -working: true
         -agent: "main"
         -comment: "AI report and grounded chat both return real Claude output; chat correctly cited Release point drift 108 flags 69.7% from dataset context."
+  - task: "Record CRUD (create/update/delete individual injury/stat/pitch records)"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "New endpoints POST /api/record/create, /api/record/update, /api/record/delete. Records keyed by workspaceId+id (uuid). normalizeRecord coerces numeric fields per type."
+        -working: true
+        -agent: "testing"
+        -comment: "FULLY TESTED: All 10 CRUD test cases passed (10/10). CREATE endpoints return uuid and correctly coerce numeric fields (games_missed=40 as int, year=2023, era=3.5, velocity=95.2, release_pos_x=1.5). UPDATE works correctly, returns {updated:true}, does not duplicate records. UPDATE non-existent id returns 404 with error. DELETE returns {deleted:true}, subsequent delete of same id returns {deleted:false}. Validation errors (invalid type, missing id) return 400. Workspace isolation verified - records in crud_ws do not appear in crud_ws_other."
 
 frontend:
   - task: "8-tab dashboard + overview + top-5 injuries + upload/sheet/preset UI + AI Analyst"
@@ -147,7 +161,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 2
+  test_sequence: 3
   run_ui: false
 
 test_plan:
@@ -181,3 +195,18 @@ agent_communication:
       ✅ Workspace isolation: data in workspace 1 does not leak to workspace 2
       
       All backend APIs are working correctly. No critical issues found. Ready for user acceptance.
+    -agent: "testing"
+    -comment: >
+      RECORD CRUD TESTING COMPLETE - ALL 10 TEST CASES PASSED (10/10):
+      ✅ Setup: Clear workspace (DELETE /api/clear with header x-workspace-id:crud_ws)
+      ✅ CREATE injury: POST /api/record/create returns 200 with uuid, games_missed=40 (numeric int)
+      ✅ Verify via GET /api/analysis: injuries count=1, injury_type='UCL Sprain', games_missed=40 (numeric)
+      ✅ UPDATE injury: POST /api/record/update returns {updated:true}, injury_type changed to 'UCL Tear', games_missed=120, count still 1 (not duplicated)
+      ✅ UPDATE non-existent id: returns 404 with error 'Record not found'
+      ✅ CREATE stat: POST /api/record/create returns 200 with uuid, year=2023 (numeric), era=3.5 (numeric)
+      ✅ CREATE pitch: POST /api/record/create returns 200 with uuid, velocity=95.2 (numeric), release_pos_x=1.5 (numeric)
+      ✅ DELETE record: POST /api/record/delete returns {deleted:true}, injuries count back to 0, second delete returns {deleted:false}
+      ✅ Validation errors: invalid type returns 400 'Invalid type', missing id on update/delete returns 400 'Missing id'
+      ✅ Workspace isolation: records created in 'crud_ws' do NOT appear in 'crud_ws_other'
+      
+      All CRUD endpoints working correctly with proper numeric coercion, validation, and workspace isolation. No critical issues found.

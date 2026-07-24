@@ -10,9 +10,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import {
   Activity, AlertTriangle, TrendingDown, Upload, Users, Stethoscope, Database,
   ExternalLink, Sparkles, Send, Loader2, FileSpreadsheet, Trash2, RefreshCw, Bot,
+  Pencil, Plus, X,
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, Cell,
@@ -197,7 +199,7 @@ export default function App() {
               <TabsContent value="statistical-analysis"><StatisticalAnalysis data={data} /></TabsContent>
               <TabsContent value="prediction-model"><PredictionModel /></TabsContent>
               <TabsContent value="risk-flags"><RiskFlags data={data} /></TabsContent>
-              <TabsContent value="data-tables"><DataTables data={data} /></TabsContent>
+              <TabsContent value="data-tables"><DataTables data={data} wsId={wsId} onChanged={() => refresh()} /></TabsContent>
               <TabsContent value="data-mapping"><DataMapping data={data} /></TabsContent>
             </Tabs>
 
@@ -762,29 +764,117 @@ function RiskFlags({ data }) {
   );
 }
 
-/* ---------------- Data Tables ---------------- */
-function DataTables({ data }) {
+/* ---------------- Data Tables (with CRUD) ---------------- */
+const SCHEMAS = {
+  injuries: {
+    title: 'Injuries',
+    fields: [
+      { k: 'pitcher_name', l: 'Pitcher', t: 'text' }, { k: 'pitcher_id', l: 'MLBID', t: 'text' },
+      { k: 'injury_type', l: 'Injury Type', t: 'text' }, { k: 'injury_date', l: 'Injury Date', t: 'date' },
+      { k: 'severity', l: 'Severity', t: 'text' }, { k: 'games_missed', l: 'Games Missed', t: 'number' },
+      { k: 'age_at_injury', l: 'Age At Injury', t: 'number' }, { k: 'team', l: 'Team', t: 'text' }, { k: 'position', l: 'Position', t: 'text' },
+    ],
+    cols: [['pitcher_name', 'Pitcher'], ['pitcher_id', 'MLBID'], ['injury_type', 'Injury'], ['injury_date', 'Date'], ['severity', 'Severity'], ['games_missed', 'Missed'], ['team', 'Team']],
+  },
+  stats: {
+    title: 'Season Stats',
+    fields: [
+      { k: 'pitcher_name', l: 'Pitcher', t: 'text' }, { k: 'pitcher_id', l: 'Player ID', t: 'text' }, { k: 'year', l: 'Year', t: 'number' },
+      { k: 'age', l: 'Age', t: 'number' }, { k: 'games', l: 'Games', t: 'number' }, { k: 'innings_pitched', l: 'Innings Pitched', t: 'number' },
+      { k: 'era', l: 'ERA', t: 'number' }, { k: 'whip', l: 'WHIP', t: 'number' }, { k: 'strikeouts', l: 'Strikeouts', t: 'number' },
+      { k: 'walks', l: 'Walks', t: 'number' }, { k: 'hits_allowed', l: 'Hits Allowed', t: 'number' }, { k: 'home_runs', l: 'Home Runs', t: 'number' },
+      { k: 'pitch_count_avg', l: 'Avg Pitch Count', t: 'number' }, { k: 'velocity_avg', l: 'Fastball Velo', t: 'number' }, { k: 'spin_rate_avg', l: 'Fastball Spin', t: 'number' },
+    ],
+    cols: [['pitcher_name', 'Pitcher'], ['year', 'Year'], ['games', 'G'], ['innings_pitched', 'IP'], ['era', 'ERA'], ['strikeouts', 'K'], ['walks', 'BB'], ['velocity_avg', 'Velo'], ['spin_rate_avg', 'Spin']],
+  },
+  pitches: {
+    title: 'Pitch History',
+    fields: [
+      { k: 'pitcher_name', l: 'Pitcher', t: 'text' }, { k: 'pitcher_id', l: 'Pitcher ID', t: 'text' }, { k: 'game_date', l: 'Game Date', t: 'date' },
+      { k: 'pitch_no', l: 'Pitch #', t: 'number' }, { k: 'pitch_type', l: 'Pitch Type', t: 'text' }, { k: 'velocity', l: 'Release Speed', t: 'number' },
+      { k: 'spin_rate', l: 'Spin Rate', t: 'number' }, { k: 'release_pos_x', l: 'Release Pos X', t: 'number' }, { k: 'release_pos_z', l: 'Release Pos Z', t: 'number' }, { k: 'extension', l: 'Extension', t: 'number' },
+    ],
+    cols: [['pitcher_name', 'Pitcher'], ['game_date', 'Date'], ['pitch_no', 'Pitch #'], ['pitch_type', 'Type'], ['velocity', 'Velo'], ['spin_rate', 'Spin'], ['release_pos_x', 'Rel X'], ['release_pos_z', 'Rel Z'], ['extension', 'Ext']],
+  },
+};
+
+function DataTables({ data, wsId, onChanged }) {
   const injuries = data?.injuries || []; const stats = data?.stats || []; const pitches = data?.pitches || [];
   return (
     <div className="space-y-6">
-      <TableCard title="Injuries" rows={injuries} cols={[['pitcher_name', 'Pitcher'], ['pitcher_id', 'MLBID'], ['injury_type', 'Injury'], ['injury_date', 'Date'], ['severity', 'Severity'], ['games_missed', 'Games Missed'], ['team', 'Team'], ['position', 'Pos']]} />
-      <TableCard title="Season Stats" rows={stats} cols={[['pitcher_name', 'Pitcher'], ['year', 'Year'], ['games', 'G'], ['innings_pitched', 'IP'], ['era', 'ERA'], ['strikeouts', 'K'], ['walks', 'BB'], ['velocity_avg', 'Velo'], ['spin_rate_avg', 'Spin']]} />
-      <TableCard title={`Pitch History (showing first 100 of ${pitches.length})`} rows={pitches.slice(0, 100)} cols={[['pitcher_name', 'Pitcher'], ['game_date', 'Date'], ['pitch_no', 'Pitch #'], ['pitch_type', 'Type'], ['velocity', 'Velo'], ['spin_rate', 'Spin'], ['release_pos_x', 'Rel X'], ['release_pos_z', 'Rel Z'], ['extension', 'Ext']]} />
+      <Card className="border-primary/20 bg-primary/5">
+        <CardContent className="py-3 text-sm text-muted-foreground flex items-center gap-2">
+          <Database className="h-4 w-4" /> All records are saved to your workspace database and persist across sessions. Use <b className="text-foreground">Add</b>, <Pencil className="h-3 w-3 inline" /> edit, or <Trash2 className="h-3 w-3 inline" /> delete to manage them.
+        </CardContent>
+      </Card>
+      <RecordManager type="injuries" schema={SCHEMAS.injuries} rows={injuries} wsId={wsId} onChanged={onChanged} />
+      <RecordManager type="stats" schema={SCHEMAS.stats} rows={stats} wsId={wsId} onChanged={onChanged} />
+      <RecordManager type="pitches" schema={SCHEMAS.pitches} rows={pitches} wsId={wsId} onChanged={onChanged} limit={150} />
     </div>
   );
 }
-function TableCard({ title, rows, cols }) {
+
+function RecordManager({ type, schema, rows, wsId, onChanged, limit }) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState({});
+  const [saving, setSaving] = useState(false);
+  const shown = limit ? rows.slice(0, limit) : rows;
+
+  const post = (route, body) => fetch(`/api/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-workspace-id': wsId }, body: JSON.stringify(body) });
+
+  const openNew = () => { setEditing(null); setForm(Object.fromEntries(schema.fields.map((f) => [f.k, f.t === 'number' ? 0 : '']))); setOpen(true); };
+  const openEdit = (r) => { setEditing(r); setForm({ ...r }); setOpen(true); };
+  const save = async () => {
+    setSaving(true);
+    await post(editing ? 'record/update' : 'record/create', editing ? { type, id: editing.id, record: form } : { type, record: form });
+    setSaving(false); setOpen(false); onChanged();
+  };
+  const del = async (r) => { await post('record/delete', { type, id: r.id }); onChanged(); };
+
   return (
     <Card>
-      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <div>
+          <CardTitle>{schema.title}</CardTitle>
+          <CardDescription>{rows.length} record{rows.length === 1 ? '' : 's'}{limit && rows.length > limit ? ` (showing first ${limit})` : ''}</CardDescription>
+        </div>
+        <Button size="sm" onClick={openNew}><Plus className="h-4 w-4 mr-1" /> Add</Button>
+      </CardHeader>
       <CardContent>
-        {rows.length ? (
-          <div className="rounded-md border overflow-x-auto max-h-[420px] overflow-y-auto"><Table>
-            <TableHeader><TableRow>{cols.map(([k, l]) => <TableHead key={k}>{l}</TableHead>)}</TableRow></TableHeader>
-            <TableBody>{rows.map((r, i) => <TableRow key={i}>{cols.map(([k]) => <TableCell key={k}>{r[k] === null || r[k] === undefined ? '-' : String(r[k])}</TableCell>)}</TableRow>)}</TableBody>
+        {shown.length ? (
+          <div className="rounded-md border overflow-x-auto max-h-[440px] overflow-y-auto"><Table>
+            <TableHeader><TableRow>{schema.cols.map(([k, l]) => <TableHead key={k}>{l}</TableHead>)}<TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+            <TableBody>{shown.map((r, i) => (
+              <TableRow key={r.id || i}>
+                {schema.cols.map(([k]) => <TableCell key={k}>{r[k] === null || r[k] === undefined || r[k] === '' ? '-' : String(r[k])}</TableCell>)}
+                <TableCell className="text-right whitespace-nowrap">
+                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(r)}><Pencil className="h-4 w-4" /></Button>
+                  <Button variant="ghost" size="icon" className="h-8 w-8 text-red-600 hover:text-red-700" onClick={() => del(r)}><Trash2 className="h-4 w-4" /></Button>
+                </TableCell>
+              </TableRow>
+            ))}</TableBody>
           </Table></div>
-        ) : <p className="text-sm text-muted-foreground">No data.</p>}
+        ) : <p className="text-sm text-muted-foreground">No records yet. Click <b>Add</b> to create one.</p>}
       </CardContent>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader><DialogTitle>{editing ? 'Edit' : 'Add'} {schema.title} record</DialogTitle></DialogHeader>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {schema.fields.map((f) => (
+              <div key={f.k} className="space-y-1">
+                <Label className="text-xs">{f.l}</Label>
+                <Input type={f.t === 'number' ? 'number' : (f.t === 'date' ? 'date' : 'text')} step="any" value={form[f.k] ?? ''} onChange={(e) => setForm((p) => ({ ...p, [f.k]: e.target.value }))} />
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={save} disabled={saving}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : (editing ? 'Save changes' : 'Add record')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

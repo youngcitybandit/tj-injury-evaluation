@@ -170,6 +170,20 @@ backend:
         -comment: "FULLY TESTED: All 6 test cases passed (6/6). ✅ GET /api/settings with fresh workspace returns {sheetUrl:'', lastSynced:null} defaults. ✅ POST /api/sheet/sync with invalid URL 'not-a-valid-sheet' returns 400 'Invalid Google Sheet URL', settings remain empty (NOT saved on failure). ✅ POST /api/sheet/sync with non-spreadsheet URL 'https://example.com/foo' returns 400 'Invalid Google Sheet URL'. ✅ POST /api/sheet/sync with valid URL shape but fake sheet ID returns 400 'Could not read any tabs...' message, settings remain empty (NOT saved on failure). ✅ GET /api/health regression test returns {ok:true, model:'claude-opus-4-8'}. ✅ Workspace isolation verified - different workspace 'set_ws_other' has independent empty defaults. Critical behavior confirmed: settings are ONLY persisted to MongoDB on successful sheet sync, not on validation failures."
 
 frontend:
+  - task: "Multi-file select on all upload boxes (Injury/Stats/Pitch) + batch importer"
+    implemented: true
+    working: true
+    file: "/app/app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "BUG FIX: user could only pick one file at a time in the per-type Injury/Pitch boxes. Added 'multiple' to all upload inputs; per-type inputs now route selected files through POST /api/upload/batch with forced type (idempotent bulk dedupe). Batch importer handles many files in chunks."
+        -working: true
+        -agent: "testing"
+        -comment: "BUG FIX VERIFIED - ALL TESTS PASS (6/6): ✅ Step 1: All 4 file inputs (Batch Upload, Injury Data CSV, Statistics CSV, Pitch History CSV) have HTML 'multiple' attribute confirmed via DOM inspection. ✅ Step 2: Multi-select injury upload - selected 2 files (/tmp/inj1.csv with 2 records + /tmp/inj2.csv with 1 record) in ONE file picker action, success message 'Done. Imported 3 injuries from 2 file(s).' confirms batch processing. ✅ Step 3: Data Tables verification - Injuries section shows '3 records', all 3 injury records present: Multi One (700/Elbow Strain/2024-05-01/Moderate/20 games/NYY), Multi Two (701/Shoulder Strain/2024-06-01/Severe/35 games/BOS), Multi Three (702/Lat Strain/2024-07-01/Mild/15 games/LAD). Screenshot evidence confirms visual display. ✅ Step 4: Multi-select pitch upload - selected 2 files (/tmp/pitchA.csv with 3 records + /tmp/pitchB.csv with 2 records) in ONE file picker action, success message 'Done. Imported 5 pitches from 2 file(s).' confirms batch processing. ✅ Step 5: Data Tables verification - Pitch History section shows '5 records', all 5 pitch records present for pitcher 700 (Multi One): 3 pitches on 2024-04-01 (FF/95, SL/86, FF/94) + 2 pitches on 2024-04-05 (FF/95, CH/88). Screenshot evidence confirms accumulation across files for same pitcher. ✅ Step 6: No console errors, page functional throughout testing. CRITICAL FIX CONFIRMED: Users can now select MULTIPLE files at once in per-type upload boxes (Injury/Pitch/Stats), files are processed via batch endpoint with auto-detection, and records accumulate correctly across multiple files for same pitcher. Bug fix working as intended."
   - task: "Export PDF (jsPDF) + Google Sheet remembered/re-sync UI"
     implemented: true
     working: true
@@ -202,7 +216,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 7
+  test_sequence: 8
   run_ui: true
 
 test_plan:
@@ -381,3 +395,55 @@ agent_communication:
       - Workspace isolation (x-workspace-id header)
       
       All batch CSV upload features working correctly. No critical issues found.
+    -agent: "testing"
+    -comment: >
+      MULTI-FILE UPLOAD BUG FIX VERIFICATION COMPLETE (test_sequence: 8) - ALL 6 TESTS PASS:
+      
+      ✅ TEST 1 (HTML 'multiple' attribute): All 4 file inputs have 'multiple' attribute confirmed via DOM inspection:
+      - Input 1: Batch Upload (multiple=true)
+      - Input 2: Injury Data CSV (multiple=true)
+      - Input 3: Statistics CSV (multiple=true)
+      - Input 4: Pitch History CSV (multiple=true)
+      
+      ✅ TEST 2 (Multi-select injury upload): Selected 2 files in ONE file picker action:
+      - /tmp/inj1.csv: 2 injury records (Multi One/Elbow Strain, Multi Two/Shoulder Strain)
+      - /tmp/inj2.csv: 1 injury record (Multi Three/Lat Strain)
+      - Success message: "Done. Imported 3 injuries from 2 file(s)."
+      - Confirms batch processing of multiple files selected together
+      
+      ✅ TEST 3 (Injury records verification): Data Tables → Injuries section shows "3 records":
+      - Multi One (MLBID 700, Elbow Strain, 2024-05-01, Moderate, 20 games missed, NYY)
+      - Multi Two (MLBID 701, Shoulder Strain, 2024-06-01, Severe, 35 games missed, BOS)
+      - Multi Three (MLBID 702, Lat Strain, 2024-07-01, Mild, 15 games missed, LAD)
+      - Screenshot evidence confirms all records visible in table
+      - Overview cards show: Total Injuries=3, Affected Pitchers=3, Most Common Injury=Elbow Strain
+      
+      ✅ TEST 4 (Multi-select pitch upload): Selected 2 files in ONE file picker action:
+      - /tmp/pitchA.csv: 3 pitch records (pitcher 700, game_date 2024-04-01, pitch types FF/SL/FF)
+      - /tmp/pitchB.csv: 2 pitch records (pitcher 700, game_date 2024-04-05, pitch types FF/CH)
+      - Success message: "Done. Imported 5 pitches from 2 file(s)."
+      - Confirms batch processing of multiple files selected together
+      
+      ✅ TEST 5 (Pitch records verification): Data Tables → Pitch History section shows "5 records":
+      - Multi One, 2024-04-01, Pitch #1, FF, 95 mph, 2300 rpm, Rel X 1.5, Rel Z 6, Ext 6.5
+      - Multi One, 2024-04-01, Pitch #2, SL, 86 mph, 2500 rpm, Rel X 1.6, Rel Z 6.1, Ext 6.3
+      - Multi One, 2024-04-01, Pitch #3, FF, 94 mph, 2280 rpm, Rel X 1.5, Rel Z 6, Ext 6.4
+      - Multi One, 2024-04-05, Pitch #1, FF, 95 mph, 2310 rpm, Rel X 1.5, Rel Z 6, Ext 6.5
+      - Multi One, 2024-04-05, Pitch #2, CH, 88 mph, 1700 rpm, Rel X 1.4, Rel Z 5.9, Ext 6.6
+      - Screenshot evidence confirms all records visible, accumulation across files for same pitcher (700)
+      
+      ✅ TEST 6 (No errors): No console errors detected, page functional throughout testing
+      
+      CRITICAL BUG FIX VERIFIED:
+      - BEFORE: Users could only select ONE file at a time in per-type upload boxes (Injury/Stats/Pitch)
+      - AFTER: Users can now select MULTIPLE files at once (Shift/Cmd-click in file picker)
+      - Files are processed together via POST /api/upload/batch with forced type parameter
+      - Records accumulate correctly across multiple files for same pitcher
+      - Idempotent dedupe ensures re-uploading same files doesn't create duplicates
+      
+      Server logs confirm successful API calls:
+      - POST /api/upload/batch (injuries): 200 in 40ms
+      - POST /api/upload/batch (pitches): 200 in 102ms
+      - GET /api/analysis: 200 in 16-19ms
+      
+      BUG FIX WORKING AS INTENDED. No critical issues found. Ready for user acceptance.

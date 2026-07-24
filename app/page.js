@@ -82,45 +82,35 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const uploadFile = async (type, file) => {
-    if (!file) return;
-    setBusy(true); setStatus(null);
-    try {
-      const csv = await file.text();
-      const r = await api('upload', { method: 'POST', body: JSON.stringify({ type, csv }) });
-      if (r.error) setStatus({ type: 'error', msg: r.error });
-      else { setStatus({ type: 'ok', msg: `Uploaded ${r.count} ${type} records.` }); await refresh(); }
-    } catch (e) { setStatus({ type: 'error', msg: e.message }); }
-    setBusy(false);
-  };
-
-  const handleBatch = async (fileList) => {
+  const uploadFiles = async (fileList, forcedType = null) => {
     const files = Array.from(fileList || []);
     if (!files.length) return;
-    setBusy(true); setStatus(null); setBatchResults([]);
+    setBusy(true); setStatus(null);
+    if (!forcedType) setBatchResults([]);
     const all = [];
     const totals = { injuries: 0, stats: 0, pitches: 0 };
     const CHUNK = 6;
     try {
       for (let i = 0; i < files.length; i += CHUNK) {
         const group = files.slice(i, i + CHUNK);
-        const payload = await Promise.all(group.map(async (f) => ({ name: f.name, csv: await f.text() })));
+        const payload = await Promise.all(group.map(async (f) => ({ name: f.name, csv: await f.text(), ...(forcedType ? { type: forcedType } : {}) })));
         const r = await api('upload/batch', { method: 'POST', body: JSON.stringify({ files: payload }) });
         if (r.error) group.forEach((f) => all.push({ name: f.name, error: r.error }));
         else {
           all.push(...r.results);
           ['injuries', 'stats', 'pitches'].forEach((k) => { totals[k] += r.totals?.[k] || 0; });
         }
-        setBatchResults([...all]);
-        setStatus({ type: 'ok', msg: `Uploading… ${Math.min(i + CHUNK, files.length)}/${files.length} files` });
+        if (!forcedType) setBatchResults([...all]);
+        if (files.length > 1) setStatus({ type: 'ok', msg: `Uploading… ${Math.min(i + CHUNK, files.length)}/${files.length} files` });
       }
       const parts = Object.entries(totals).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`).join(', ');
       setStatus({ type: 'ok', msg: `Done. Imported ${parts || 'no records'} from ${files.length} file(s).` });
       await refresh();
     } catch (e) { setStatus({ type: 'error', msg: e.message }); }
-    if (batchRef.current) batchRef.current.value = '';
     setBusy(false);
   };
+
+  const handleBatch = (fileList) => uploadFiles(fileList);
 
   const loadPreset = async (route, label) => {
     setBusy(true); setStatus(null);
@@ -183,7 +173,7 @@ export default function App() {
             <div className="rounded-lg border-2 border-dashed border-primary/40 p-4 bg-primary/5 space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium"><Upload className="h-4 w-4" /> Batch Upload — select many CSVs at once (type auto-detected)</div>
               <p className="text-xs text-muted-foreground">Pick multiple files in one go. Each file is auto-detected as injury, game/pitch, or season-stats data and imported with de-duplication. Great for lots of files.</p>
-              <Input ref={batchRef} type="file" accept=".csv,text/csv" multiple disabled={busy} onChange={(e) => handleBatch(e.target.files)} />
+              <Input ref={batchRef} type="file" accept=".csv,text/csv" multiple disabled={busy} onChange={(e) => { const fl = e.target.files; if (fl && fl.length) uploadFiles(fl); e.target.value = ''; }} />
               {batchResults && batchResults.length > 0 && (
                 <div className="max-h-48 overflow-y-auto rounded-md border bg-background divide-y">
                   {batchResults.map((r, i) => (
@@ -199,9 +189,9 @@ export default function App() {
             </div>
 
             <div className="grid md:grid-cols-3 gap-6">
-              <UploadBox label="Injury Data CSV" cols="mlbID, playerName, injuryType, injuryDate, ageAtInjury, gamesMissed, severity, team, position" loaded={loaded.injuries} inputRef={injRef} onPick={(f) => uploadFile('injuries', f)} disabled={busy} />
-              <UploadBox label="Statistics CSV (Savant)" cols="player_id, first_name, last_name, year, player_age, p_game, p_formatted_ip, p_era, strikeout, walk, fastball_avg_speed, fastball_avg_spin" loaded={loaded.stats} inputRef={statRef} onPick={(f) => uploadFile('stats', f)} disabled={busy} />
-              <UploadBox label="Pitch History CSV (Statcast)" cols="pitcher, player_name, game_date, pitch_type, release_speed, release_spin_rate, release_pos_x, release_pos_z, release_extension" loaded={loaded.pitches} inputRef={pitchRef} onPick={(f) => uploadFile('pitches', f)} disabled={busy} />
+              <UploadBox label="Injury Data CSV" cols="mlbID, playerName, injuryType, injuryDate, ageAtInjury, gamesMissed, severity, team, position" loaded={loaded.injuries} inputRef={injRef} onPick={(fl) => uploadFiles(fl, 'injuries')} disabled={busy} />
+              <UploadBox label="Statistics CSV (Savant)" cols="player_id, first_name, last_name, year, player_age, p_game, p_formatted_ip, p_era, strikeout, walk, fastball_avg_speed, fastball_avg_spin" loaded={loaded.stats} inputRef={statRef} onPick={(fl) => uploadFiles(fl, 'stats')} disabled={busy} />
+              <UploadBox label="Pitch History CSV (Statcast)" cols="pitcher, player_name, game_date, pitch_type, release_speed, release_spin_rate, release_pos_x, release_pos_z, release_extension" loaded={loaded.pitches} inputRef={pitchRef} onPick={(fl) => uploadFiles(fl, 'pitches')} disabled={busy} />
             </div>
 
             <div className="rounded-lg border p-4 bg-muted/30 space-y-3">
@@ -287,7 +277,9 @@ function UploadBox({ label, cols, loaded, inputRef, onPick, disabled }) {
         {loaded && <Badge className="bg-green-100 text-green-800">Loaded</Badge>}
       </div>
       <div className="text-xs text-muted-foreground">Expected: {cols}</div>
-      <Input ref={inputRef} type="file" accept=".csv,text/csv" disabled={disabled} onChange={(e) => onPick(e.target.files?.[0])} />
+      <Input ref={inputRef} type="file" accept=".csv,text/csv" multiple disabled={disabled}
+        onChange={(e) => { const fl = e.target.files; if (fl && fl.length) onPick(fl); e.target.value = ''; }} />
+      <p className="text-[11px] text-muted-foreground">Tip: select multiple files (Shift/⌘-click) to upload many at once.</p>
     </div>
   );
 }

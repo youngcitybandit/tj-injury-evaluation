@@ -91,6 +91,10 @@ export async function GET(request, { params }) {
       const data = await loadWorkspaceData(db, workspaceId);
       return json(data);
     }
+    if (route === 'settings') {
+      const s = await db.collection('settings').findOne({ workspaceId }, { projection: { _id: 0 } });
+      return json({ sheetUrl: s?.sheetUrl || '', lastSynced: s?.lastSynced || null });
+    }
     return json({ error: 'Not found' }, 404);
   } catch (e) {
     console.error('GET error', route, e);
@@ -149,6 +153,11 @@ export async function POST(request, { params }) {
       if (Object.keys(result).length === 0) {
         return json({ error: 'Could not read any tabs. Ensure the sheet is shared ("Anyone with the link") and has tabs named injuries, stats, pitches.' }, 400);
       }
+      await db.collection('settings').updateOne(
+        { workspaceId },
+        { $set: { workspaceId, sheetUrl: url, lastSynced: new Date().toISOString() } },
+        { upsert: true },
+      );
       return json({ loaded: result, missing: errors });
     }
 

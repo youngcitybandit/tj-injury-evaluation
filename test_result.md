@@ -144,8 +144,30 @@ backend:
         -working: true
         -agent: "testing"
         -comment: "FULLY TESTED: All 10 CRUD test cases passed (10/10). CREATE endpoints return uuid and correctly coerce numeric fields (games_missed=40 as int, year=2023, era=3.5, velocity=95.2, release_pos_x=1.5). UPDATE works correctly, returns {updated:true}, does not duplicate records. UPDATE non-existent id returns 404 with error. DELETE returns {deleted:true}, subsequent delete of same id returns {deleted:false}. Validation errors (invalid type, missing id) return 400. Workspace isolation verified - records in crud_ws do not appear in crud_ws_other."
+  - task: "Settings & Sheet Persistence (GET /api/settings, POST /api/sheet/sync persistence)"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: true
+        -agent: "testing"
+        -comment: "FULLY TESTED: All 6 test cases passed (6/6). ✅ GET /api/settings with fresh workspace returns {sheetUrl:'', lastSynced:null} defaults. ✅ POST /api/sheet/sync with invalid URL 'not-a-valid-sheet' returns 400 'Invalid Google Sheet URL', settings remain empty (NOT saved on failure). ✅ POST /api/sheet/sync with non-spreadsheet URL 'https://example.com/foo' returns 400 'Invalid Google Sheet URL'. ✅ POST /api/sheet/sync with valid URL shape but fake sheet ID returns 400 'Could not read any tabs...' message, settings remain empty (NOT saved on failure). ✅ GET /api/health regression test returns {ok:true, model:'claude-opus-4-8'}. ✅ Workspace isolation verified - different workspace 'set_ws_other' has independent empty defaults. Critical behavior confirmed: settings are ONLY persisted to MongoDB on successful sheet sync, not on validation failures."
 
 frontend:
+  - task: "Export PDF (jsPDF) + Google Sheet remembered/re-sync UI"
+    implemented: true
+    working: "NA"
+    file: "/app/app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Added 'Export PDF' button in Fatigue Scoring pitcher view (client-side jsPDF: summary, drivers, pitch types, first-signal, game-by-game, lead-up, AI report). Added 'Re-sync saved sheet' button + last-synced display driven by GET /api/settings."
   - task: "8-tab dashboard + Data Tables CRUD + AI Analyst; preset buttons REMOVED per user"
     implemented: true
     working: true
@@ -257,3 +279,16 @@ agent_communication:
       - 14 screenshots captured documenting test flow
       
       CONCLUSION: All user-requested changes verified. Frontend fully functional with no critical issues. Ready for user acceptance.
+    -agent: "testing"
+    -comment: >
+      SETTINGS & SHEET PERSISTENCE TESTING COMPLETE - ALL 6 TEST CASES PASSED (6/6):
+      ✅ Test Case 1: GET /api/settings with fresh workspace 'set_ws_new' returns {sheetUrl:"", lastSynced:null} (correct defaults)
+      ✅ Test Case 2: POST /api/sheet/sync with invalid URL 'not-a-valid-sheet' returns 400 'Invalid Google Sheet URL', subsequent GET /api/settings confirms settings remain empty (NOT saved on failure)
+      ✅ Test Case 3: POST /api/sheet/sync with non-spreadsheet URL 'https://example.com/foo' returns 400 'Invalid Google Sheet URL'
+      ✅ Test Case 4: POST /api/sheet/sync with valid URL shape but fake sheet ID 'FAKEID12345' returns 400 'Could not read any tabs. Ensure the sheet is shared...', subsequent GET /api/settings confirms settings remain empty (NOT saved on failure)
+      ✅ Test Case 5: GET /api/health regression test returns {ok:true, model:"claude-opus-4-8"}
+      ✅ Test Case 6: Workspace isolation verified - GET /api/settings with different workspace 'set_ws_other' returns independent empty defaults
+      
+      CRITICAL BEHAVIOR VERIFIED: Settings (sheetUrl, lastSynced) are ONLY persisted to MongoDB settings collection on successful sheet sync (lines 156-160 in route.js). Failed syncs (invalid URL, fake sheet ID, no readable tabs) correctly return 400 errors WITHOUT modifying the settings collection. This ensures data integrity - only valid, successfully synced sheets are remembered.
+      
+      All backend endpoints working correctly. No critical issues found.

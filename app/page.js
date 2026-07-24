@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import {
   Activity, AlertTriangle, TrendingDown, Upload, Users, Stethoscope, Database,
   ExternalLink, Sparkles, Send, Loader2, FileSpreadsheet, Trash2, RefreshCw, Bot,
-  Pencil, Plus, X,
+  Pencil, Plus, X, Download,
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, Cell,
@@ -46,6 +46,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null);
   const [sheetUrl, setSheetUrl] = useState('');
+  const [savedSheet, setSavedSheet] = useState('');
+  const [lastSynced, setLastSynced] = useState(null);
   const injRef = useRef(null); const statRef = useRef(null); const pitchRef = useRef(null);
 
   const api = async (path, opts = {}) => {
@@ -63,10 +65,18 @@ export default function App() {
     return d;
   };
 
+  const loadSettings = async (id = wsId) => {
+    try {
+      const s = await (await fetch('/api/settings', { headers: { 'x-workspace-id': id } })).json();
+      if (s.sheetUrl) { setSheetUrl(s.sheetUrl); setSavedSheet(s.sheetUrl); }
+      setLastSynced(s.lastSynced || null);
+    } catch (e) { /* ignore */ }
+  };
+
   useEffect(() => {
     const id = getWorkspaceId();
     setWsId(id);
-    refresh(id).finally(() => setLoading(false));
+    Promise.all([refresh(id), loadSettings(id)]).finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -98,7 +108,8 @@ export default function App() {
     else {
       const parts = Object.entries(r.loaded || {}).map(([k, v]) => `${v} ${k}`).join(', ');
       setStatus({ type: 'ok', msg: `Synced from Google Sheet: ${parts}.${r.missing?.length ? ` (no tab for: ${r.missing.join(', ')})` : ''}` });
-      await refresh();
+      setSavedSheet(sheetUrl);
+      await Promise.all([refresh(), loadSettings()]);
     }
     setBusy(false);
   };
@@ -153,6 +164,16 @@ export default function App() {
                 <Input placeholder="https://docs.google.com/spreadsheets/d/..." value={sheetUrl} onChange={(e) => setSheetUrl(e.target.value)} />
                 <Button onClick={syncSheet} disabled={busy || !sheetUrl.trim()}><RefreshCw className="h-4 w-4 mr-1" /> Sync</Button>
               </div>
+              {savedSheet && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-3 py-2">
+                  <div className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">Saved sheet remembered.</span>{lastSynced ? ` Last synced ${new Date(lastSynced).toLocaleString()}.` : ''}
+                  </div>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => { setSheetUrl(savedSheet); syncSheet(); }}>
+                    <RefreshCw className={`h-4 w-4 mr-1 ${busy ? 'animate-spin' : ''}`} /> Re-sync saved sheet
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-2 items-center min-h-[8px]">
@@ -325,6 +346,47 @@ function FatigueScoring({ data, wsId }) {
     setReportLoading(false);
   };
 
+  const exportPdf = async () => {
+    if (!selected) return;
+    const sel = selected;
+    const { jsPDF } = await import('jspdf');
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    const M = 40; const W = doc.internal.pageSize.getWidth(); const PH = doc.internal.pageSize.getHeight();
+    let y = 84;
+    const line = (text, size = 10, style = 'normal', gap = 13) => {
+      doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(20);
+      doc.splitTextToSize(String(text), W - M * 2).forEach((t) => {
+        if (y > PH - M) { doc.addPage(); y = M; }
+        doc.text(t, M, y); y += gap;
+      });
+    };
+    const gap = () => { y += 6; };
+    doc.setFillColor(15, 23, 42); doc.rect(0, 0, W, 60, 'F');
+    doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+    doc.text('Backstop — Pitcher Fatigue & Injury Report', M, 38);
+    line(`${sel.pitcher}  (MLBID ${sel.pitcher_id})`, 14, 'bold', 18);
+    line(`Generated ${new Date().toLocaleString()}`, 9, 'normal', 14);
+    line(`Games ${sel.games} · Pitches ${sel.pitches} · Latest ${sel.latest_game} score ${sel.latest_score} (${sel.latest_category}) · Season peak ${sel.season_peak}`, 10, 'normal', 16);
+    gap(); line('Biomechanical Breakdown', 12, 'bold', 16);
+    sel.drivers.forEach((d, i) => line(`${i + 1}. ${d.label} — ${d.flags} flags (${d.share}%), ${d.games_present} games`, 10));
+    gap(); line('Fatigue by Pitch Type', 12, 'bold', 16);
+    sel.pitch_types.forEach((p) => line(`${p.pitch_name} (${p.pitch_type}) — ${p.flagged}/${p.total} flagged (${p.flag_rate}%)`, 10));
+    gap(); line('First Biomechanical Signal by Pitch Type', 12, 'bold', 16);
+    sel.first_signals.forEach((s) => line(`${s.pitch_name}: ${s.sequence.map((q) => `${q.label} ${q.first_date}`).join(' -> ')}`, 10));
+    gap(); line('Game-by-Game Detail', 12, 'bold', 16);
+    sel.timeline.forEach((g) => line(`${g.game_date}  |  ${g.days_rest === null ? '-' : g.days_rest + 'd'} rest  |  ${g.total_pitches}p  |  score ${g.score} (${g.category})  |  ${g.drivers}`, 9, 'normal', 12));
+    if (sel.lead_up) {
+      gap(); line(`Lead-Up to Injury: ${sel.lead_up.injury_type} (${sel.lead_up.injury_date})`, 12, 'bold', 16);
+      line(`${sel.lead_up.high_count} of last ${sel.lead_up.total} appearances at HIGH or above.`, 10, 'normal', 14);
+      sel.lead_up.alerts.forEach((a) => line(`- ${a.date}: ${a.alert}`, 9, 'normal', 12));
+    }
+    if (report) {
+      gap(); line('AI Injury-Risk Report (Claude)', 12, 'bold', 16);
+      line(report.replace(/\*\*/g, '').replace(/^#+\s*/gm, ''), 10, 'normal', 13);
+    }
+    doc.save(`${sel.pitcher.replace(/[^a-z0-9]/gi, '_')}_fatigue_report.pdf`);
+  };
+
   if (list.length === 0) return <EmptyState msg="Upload pitch-history data (or load the Angel Zerpa preset) to see fatigue scoring." />;
 
   return (
@@ -368,9 +430,12 @@ function FatigueScoring({ data, wsId }) {
                   <CardTitle>{selected.pitcher} — Game Fatigue Score Timeline</CardTitle>
                   <CardDescription>Game score = % of pitches violating any threshold vs the rolling 3-game baseline + severity bonus for level-5 pitches. Asterisked baselines used fewer than 3 prior games.</CardDescription>
                 </div>
-                <Button onClick={genReport} disabled={reportLoading}>
-                  {reportLoading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />} Generate AI Report
-                </Button>
+                <div className="flex gap-2 shrink-0">
+                  <Button variant="outline" onClick={exportPdf}><Download className="h-4 w-4 mr-1" /> Export PDF</Button>
+                  <Button onClick={genReport} disabled={reportLoading}>
+                    {reportLoading ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />} Generate AI Report
+                  </Button>
+                </div>
               </div>
             </CardHeader>
             <CardContent>

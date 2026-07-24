@@ -154,6 +154,9 @@ backend:
         -working: true
         -agent: "testing"
         -comment: "BUG FIX FULLY VERIFIED - ALL 5 TEST CASES PASSED (5/5): ✅ Test 1 (Statcast pitch file): CSV with 12 columns (game_id, game_pitch_count, pitch_type, game_date, release_speed, release_pos_x, release_pos_z, player_name, pitcher, release_spin_rate, release_extension, game_type) correctly detected as type='pitches', count=12. GET /api/analysis verified: pitches=12, pitchers=1, sample pitch has velocity=95, spin_rate=2300, extension=6.5, pitch_type='FF', pitch_no in 1..12, fatigue analysis shows games=2 (2025-04-01 and 2025-04-06). ✅ Test 2 (Injury/surgery tracking 2025): CSV with headers 'Name', 'Injury / Surgery Date', 'Injury / Surgery', 'Team', 'Pos' (no mlbID) correctly detected as type='injuries', count=1. Injury record verified: pitcher_name='John Doe', injury_type='Tommy John Surgery', injury_date='2025-04-26', team='NYY', position='SP'. ✅ Test 3 (Injury 2026 style): CSV with headers 'Name', 'Injury Date', 'Injury Type', 'Team', 'Position' correctly detected as type='injuries', count=1. Jane Roe injury verified: injury_type='UCL Sprain', injury_date='2026-05-01', team='BOS', position='SP'. Total injuries now 2 (John Doe + Jane Roe). ✅ Test 4 (Dedupe by name): Re-uploaded exact same John Doe injury file, injuries count STILL 2 (not duplicated to 3). Dedupe by pitcher_name+injury_date+injury_type working correctly when mlbID absent. ✅ Test 5 (Unknown file): CSV with headers 'foo,bar,baz' correctly flagged as type=null with error 'Could not detect CSV type', totals unaffected (injuries=2, pitches=12). All real-world CSV schemas working correctly."
+        -working: true
+        -agent: "testing"
+        -comment: "CRITICAL BUG FIX RE-VERIFIED (test_sequence: 11) - ALL 8 ASSERTIONS PASSED (8/8): Tested that Statcast pitch-history files are NEVER misclassified as injuries. Uploaded 5 CSV files in ONE batch to POST /api/upload/batch with workspace 'sniff_qa'. ✅ Assertion 1: File A (657376-pitch-history.csv) with headers 'game_id,game_pitch_count,pitch_type,game_date,release_speed,release_pos_x,release_pos_z,player_name,pitcher,release_spin_rate,release_extension,game_type' correctly detected as type='pitches', count=6. ✅ Assertion 2 (CRITICAL): File B (686730-pitch-history.csv) with headers 'pitcher,player_name,pitch_type,release_speed,release_spin_rate,release_extension,release_pos_x,release_pos_z,game_pk' (NO game_date column) correctly detected as type='pitches' (NOT 'injuries'), count=0 (acceptable since rows lack game_date). THIS IS THE KEY BUG FIX - pitch files without game_date are now correctly classified as 'pitches' based on pitch-specific columns (release_speed, release_spin_rate, release_extension, release_pos_x, release_pos_z). ✅ Assertion 3: File C (TJ 2026 Confirmed.csv) with headers 'Name,Team,Position,Injury Date,Injury Type,Last Appearance,Savant Pages' correctly detected as type='injuries', count=2 (Zach Eflin, Cade Horton). ✅ Assertion 4: File D (TJ 2025 Confirmed.csv) with headers 'Name,First High Fatigue Date,Fatigue,Days to Injury,Team,Pos,Injury / Surgery Date,Injury / Surgery,Status' correctly detected as type='injuries', count=1 (Angel Zerpa). ✅ Assertion 5: File E (season.csv) with headers 'player_id,first_name,last_name,year,player_age,p_game,p_formatted_ip,p_era,strikeout,walk,fastball_avg_speed,fastball_avg_spin' correctly detected as type='stats', count=1. ✅ Assertion 6: GET /api/analysis verified totals: pitches=6, injuries=3, stats=1. ✅ Assertion 7: All 3 injury records are Tommy John Surgery (Zach Eflin, Cade Horton, Angel Zerpa). Zerpa record correctly mapped from 2025 schema 'Injury / Surgery Date' to injury_date field. ✅ Assertion 8: NO bogus injury rows leaked from pitch files - verified no injury records have pitcher_id 657376 or 686730, and no injury records contain pitcher names 'Smith, Joe' or 'Jones, Bob'. BUG FIX WORKING CORRECTLY - Statcast pitch files are never misclassified as injuries."
   - task: "Upload history log (POST /api/upload/batch logs each file; GET /api/uploads; POST /api/uploads/clear)"
     implemented: true
     working: true
@@ -244,7 +247,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 10
+  test_sequence: 11
   run_ui: true
 
 test_plan:
@@ -496,3 +499,26 @@ agent_communication:
       ✅ Test Case 5 (Unknown file type): CSV with headers 'foo,bar,baz'. POST /api/upload/batch correctly flagged as type=null with error='Could not detect CSV type'. GET /api/analysis shows totals unaffected (injuries=2, pitches=12). App did not crash, per-file error handling working correctly.
       
       CRITICAL BUG FIX VERIFIED: sniffType now recognizes real-world Statcast exports (many columns with release_speed, release_spin_rate, release_extension, release_pos_x, release_pos_z, game_pitch_count) and injury/surgery tracking schemas (both 2025 style with 'Injury / Surgery Date' and 2026 style with 'Injury Date'). mapCSV correctly maps all field aliases including quoted player names ("Doe, John"). Dedupe by pitcher_name+injury_date+injury_type works when mlbID is absent. All real-world CSV schemas working correctly. No critical issues found.
+    -agent: "testing"
+    -comment: >
+      CSV AUTO-DETECTION BUG FIX RE-VERIFICATION COMPLETE (test_sequence: 11) - ALL 8 CRITICAL ASSERTIONS PASSED (8/8):
+      
+      Verified that Statcast pitch-history files are NEVER misclassified as injuries. Tested with 5 CSV files uploaded in ONE batch to POST /api/upload/batch (workspace 'sniff_qa'):
+      
+      ✅ ASSERTION 1: File A (657376-pitch-history.csv) with headers 'game_id,game_pitch_count,pitch_type,game_date,release_speed,release_pos_x,release_pos_z,player_name,pitcher,release_spin_rate,release_extension,game_type' correctly detected as type='pitches', count=6.
+      
+      ✅ ASSERTION 2 (CRITICAL BUG FIX): File B (686730-pitch-history.csv) with headers 'pitcher,player_name,pitch_type,release_speed,release_spin_rate,release_extension,release_pos_x,release_pos_z,game_pk' (NO game_date column) correctly detected as type='pitches' (NOT 'injuries'), count=0. This is the KEY test case - pitch files without game_date are now correctly classified as 'pitches' based on pitch-specific columns (release_speed, release_spin_rate, release_extension, release_pos_x, release_pos_z). The sniffType function correctly prioritizes pitch signals over injury signals.
+      
+      ✅ ASSERTION 3: File C (TJ 2026 Confirmed.csv) with headers 'Name,Team,Position,Injury Date,Injury Type,Last Appearance,Savant Pages' correctly detected as type='injuries', count=2 (Zach Eflin, Cade Horton).
+      
+      ✅ ASSERTION 4: File D (TJ 2025 Confirmed.csv) with headers 'Name,First High Fatigue Date,Fatigue,Days to Injury,Team,Pos,Injury / Surgery Date,Injury / Surgery,Status' correctly detected as type='injuries', count=1 (Angel Zerpa).
+      
+      ✅ ASSERTION 5: File E (season.csv) with headers 'player_id,first_name,last_name,year,player_age,p_game,p_formatted_ip,p_era,strikeout,walk,fastball_avg_speed,fastball_avg_spin' correctly detected as type='stats', count=1.
+      
+      ✅ ASSERTION 6: GET /api/analysis verified totals: pitches=6 (from file A; file B contributed 0 due to missing game_date), injuries=3 (2 from file C + 1 from file D), stats=1 (from file E).
+      
+      ✅ ASSERTION 7: All 3 injury records are Tommy John Surgery (Zach Eflin, Cade Horton, Angel Zerpa). Zerpa record correctly mapped from 2025 schema 'Injury / Surgery Date' to injury_date field (05/11/26).
+      
+      ✅ ASSERTION 8: NO bogus injury rows leaked from pitch files - verified no injury records have pitcher_id 657376 or 686730, and no injury records contain pitcher names 'Smith, Joe' or 'Jones, Bob'.
+      
+      CONCLUSION: BUG FIX WORKING CORRECTLY. The sniffType function in /app/lib/csv.js correctly prioritizes pitch-level signals (release_speed, release_spin_rate, release_extension, release_pos_x, release_pos_z, pitch_type, game_pitch_count) over injury signals, ensuring Statcast pitch files are never misclassified as injuries even when they lack a game_date column. All backend APIs working correctly. No critical issues found.

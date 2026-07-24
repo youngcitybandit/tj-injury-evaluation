@@ -218,7 +218,7 @@ frontend:
   - task: "Export PDF (jsPDF) + Google Sheet remembered/re-sync UI"
     implemented: true
     working: true
-    file: "/app/app/page.js"
+    file: "/app/app/page.js, /app/public/jspdf.umd.min.js"
     stuck_count: 0
     priority: "high"
     needs_retesting: false
@@ -229,6 +229,9 @@ frontend:
         -working: true
         -agent: "testing"
         -comment: "FULLY TESTED - ALL FEATURES PASS: ✅ FEATURE 1 (Export PDF): Default tab is Fatigue Scoring, clicked 'Zerpa, Angel' row, both 'Export PDF' and 'Generate AI Report' buttons visible in timeline card header, PDF download triggered successfully with filename 'Zerpa__Angel_fatigue_report.pdf' (ends with '_fatigue_report.pdf'), no JS errors. ✅ FEATURE 2 (Google Sheet Re-sync UI): URL input and 'Sync' button present in 'Sync from Google Sheets' section, 'Re-sync saved sheet' button NOT shown initially (correct for fresh/failed state), invalid URL 'not-a-sheet' returns error message 'Invalid Google Sheet URL' (red background), app did NOT crash, graceful error handling confirmed. No console errors detected. Both features working correctly."
+        -working: true
+        -agent: "testing"
+        -comment: "BUG FIX VERIFIED (test_sequence: 12) - ChunkLoadError RESOLVED: ALL 7 TESTS PASSED (7/7). ✅ Test 1: GET /jspdf.umd.min.js returns HTTP 200 (static asset accessible). ✅ Test 2: Preset data seeded successfully (1 injury, 1 stat, 216 pitches for Angel Zerpa). ✅ Test 3: Fatigue Scoring tab default, 'Zerpa, Angel' pitcher row clickable. ✅ Test 4: Both 'Export PDF' and 'Generate AI Report' buttons visible in timeline card. ✅ Test 5: PDF download triggered with correct filename 'Zerpa__Angel_fatigue_report.pdf' (ends with '_fatigue_report.pdf'). ✅ Test 6a: NO ChunkLoadError detected in console logs. ✅ Test 6b: NO 'Failed to load PDF library' errors detected. CRITICAL FIX CONFIRMED: jsPDF now loaded from same-origin UMD script at /jspdf.umd.min.js (no webpack dynamic import). Console logs clean (only React DevTools info messages). Network logs show jspdf.umd.min.js loaded twice (initial page load + on Export PDF click) both returning 200. Bug fix working correctly."
   - task: "8-tab dashboard + Data Tables CRUD + AI Analyst; preset buttons REMOVED per user"
     implemented: true
     working: true
@@ -247,7 +250,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 11
+  test_sequence: 12
   run_ui: true
 
 test_plan:
@@ -522,3 +525,33 @@ agent_communication:
       ✅ ASSERTION 8: NO bogus injury rows leaked from pitch files - verified no injury records have pitcher_id 657376 or 686730, and no injury records contain pitcher names 'Smith, Joe' or 'Jones, Bob'.
       
       CONCLUSION: BUG FIX WORKING CORRECTLY. The sniffType function in /app/lib/csv.js correctly prioritizes pitch-level signals (release_speed, release_spin_rate, release_extension, release_pos_x, release_pos_z, pitch_type, game_pitch_count) over injury signals, ensuring Statcast pitch files are never misclassified as injuries even when they lack a game_date column. All backend APIs working correctly. No critical issues found.
+
+    -agent: "testing"
+    -comment: >
+      PDF EXPORT BUG FIX VERIFICATION COMPLETE (test_sequence: 12) - ALL 7 TESTS PASSED (7/7):
+      
+      BUG REPORTED: Clicking "Export PDF" threw ChunkLoadError (failed to load jspdf webpack chunk).
+      FIX IMPLEMENTED: jsPDF now loaded from same-origin UMD script at /jspdf.umd.min.js (no webpack dynamic import).
+      
+      ✅ Test 1 (Static asset accessibility): GET https://mlb-pitcher-intel.preview.emergentagent.com/jspdf.umd.min.js returns HTTP 200. File exists at /app/public/jspdf.umd.min.js and is served correctly.
+      
+      ✅ Test 2 (Data seeding): Preset data loaded successfully via browser console API call. Loaded: 1 injury record, 1 season stat line, 216 pitches for Angel Zerpa. Page reloaded to display data.
+      
+      ✅ Test 3 (Pitcher selection): Fatigue Scoring tab is default tab (active state). "Zerpa, Angel" pitcher row found in table and clickable. Timeline card appeared after clicking pitcher.
+      
+      ✅ Test 4 (Export PDF button visibility): Both "Export PDF" and "Generate AI Report" buttons visible in "Zerpa, Angel — Game Fatigue Score Timeline" card header.
+      
+      ✅ Test 5 (PDF download): Playwright download listener captured download event. Filename: "Zerpa__Angel_fatigue_report.pdf" (correctly ends with "_fatigue_report.pdf"). Download triggered successfully.
+      
+      ✅ Test 6a (No ChunkLoadError): Console logs monitored during entire test. NO "ChunkLoadError" detected. NO "Loading chunk ... failed" messages. Console clean except for 2 React DevTools info messages.
+      
+      ✅ Test 6b (No PDF library errors): NO "Failed to load PDF library" errors detected in console. jsPDF loaded successfully from UMD script.
+      
+      NETWORK LOGS: jspdf.umd.min.js loaded TWICE during test (both returned 200):
+      - First load: On initial page load (networkidle)
+      - Second load: When clicking "Export PDF" button (lazy loading behavior)
+      This is expected behavior and confirms the fix is working correctly.
+      
+      CRITICAL FIX VERIFIED: The ChunkLoadError bug is RESOLVED. jsPDF is now loaded from a same-origin UMD script (/jspdf.umd.min.js) instead of webpack dynamic import. The ensureJsPDF() function in /app/app/page.js (lines 34-49) dynamically injects a script tag with src='/jspdf.umd.min.js' and waits for window.jspdf.jsPDF to be available. This eliminates webpack chunk loading issues.
+      
+      NO ISSUES FOUND. Bug fix working correctly. Ready for production.

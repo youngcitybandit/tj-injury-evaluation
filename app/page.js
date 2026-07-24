@@ -21,8 +21,7 @@ import {
   ReferenceLine, PieChart, Pie, Legend, LineChart, Line, CartesianGrid,
 } from 'recharts';
 
-const CAT_BG = {
-  EXTREME: 'bg-red-100 text-red-800', HIGH: 'bg-orange-100 text-orange-800',
+const CAT_BG = {  EXTREME: 'bg-red-100 text-red-800', HIGH: 'bg-orange-100 text-orange-800',
   MODERATE: 'bg-yellow-100 text-yellow-800', LOW: 'bg-lime-100 text-lime-800',
   MINIMAL: 'bg-green-100 text-green-800', NONE: 'bg-gray-100 text-gray-800', 'NO DATA': 'bg-gray-100 text-gray-800',
 };
@@ -32,8 +31,25 @@ const CAT_FILL = {
 };
 const PIE_COLORS = ['#ef4444', '#f97316', '#eab308', '#3b82f6', '#8b5cf6', '#22c55e', '#06b6d4', '#ec4899'];
 
-function getWorkspaceId() {
-  if (typeof window === 'undefined') return 'default';
+let _jspdfPromise = null;
+function ensureJsPDF() {
+  if (typeof window !== 'undefined' && window.jspdf?.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
+  if (_jspdfPromise) return _jspdfPromise;
+  _jspdfPromise = new Promise((resolve, reject) => {
+    const done = () => window.jspdf?.jsPDF ? resolve(window.jspdf.jsPDF) : reject(new Error('PDF library unavailable'));
+    let s = document.getElementById('jspdf-umd');
+    if (s) { s.addEventListener('load', done); s.addEventListener('error', () => reject(new Error('Failed to load PDF library'))); if (window.jspdf?.jsPDF) done(); return; }
+    s = document.createElement('script');
+    s.id = 'jspdf-umd';
+    s.src = '/jspdf.umd.min.js';
+    s.onload = done;
+    s.onerror = () => reject(new Error('Failed to load PDF library'));
+    document.body.appendChild(s);
+  });
+  return _jspdfPromise;
+}
+
+function getWorkspaceId() {  if (typeof window === 'undefined') return 'default';
   let id = localStorage.getItem('backstop_workspace');
   if (!id) { id = 'ws_' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('backstop_workspace', id); }
   return id;
@@ -483,7 +499,7 @@ function FatigueScoring({ data, wsId }) {
   const exportPdf = async () => {
     if (!selected) return;
     const sel = selected;
-    const { jsPDF } = await import('jspdf');
+    const jsPDF = await ensureJsPDF();
     const doc = new jsPDF({ unit: 'pt', format: 'a4' });
     const M = 40; const W = doc.internal.pageSize.getWidth(); const PH = doc.internal.pageSize.getHeight();
     let y = 84;

@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
 import path from 'path';
 import { getDb } from '@/lib/mongodb';
-import { mapCSV } from '@/lib/csv';
+import { mapCSV, sniffType } from '@/lib/csv';
 import { computeAnalysis } from '@/lib/fatigue';
 import { LlmChat, UserMessage } from 'emergentintegrations';
 
@@ -62,8 +62,25 @@ async function storeRecords(db, workspaceId, type, records) {
   return records.length;
 }
 
-async function loadWorkspaceData(db, workspaceId) {
-  const [injuries, stats, pitches] = await Promise.all([
+// Fast, idempotent bulk store for batch imports (upsert with dedupe keys; pitches deduped by pitcher+date+pitch_no).
+async function storeBatch(db, workspaceId, type, records) {
+  if (!records.length) return 0;
+  const keyFor = (r) => {
+    if (type === 'injuries') return { workspaceId, pitcher_id: r.pitcher_id, injury_date: r.injury_date, injury_type: r.injury_type };
+    if (type === 'stats') return { workspaceId, pitcher_id: r.pitcher_id, year: r.year };
+    return { workspaceId, pitcher_id: r.pitcher_id, game_date: r.game_date, pitch_no: r.pitch_no };
+  };
+  const ops = records.map((r) => ({
+    updateOne: { filter: keyFor(r), update: { $set: { ...r, workspaceId }, $setOnInsert: { id: uuidv4() } }, upsert: true },
+  }));
+  const BATCH = 1000;
+  for (let i = 0; i < ops.length; i += BATCH) {
+    await db.collection(type).bulkWrite(ops.slice(i, i + BATCH), { ordered: false });
+  }
+  return records.length;
+}
+
+async function loadWorkspaceData(db, workspaceId) {  const [injuries, stats, pitches] = await Promise.all([
     db.collection('injuries').find({ workspaceId }, { projection: { _id: 0 } }).toArray(),
     db.collection('stats').find({ workspaceId }, { projection: { _id: 0 } }).toArray(),
     db.collection('pitches').find({ workspaceId }, { projection: { _id: 0 } }).toArray(),
@@ -116,6 +133,30 @@ export async function POST(request, { params }) {
       if (records.length === 0) return json({ error: `No valid rows found. Headers: ${headers.join(', ')}` }, 400);
       const count = await storeRecords(db, workspaceId, type, records);
       return json({ count, type, headers });
+    }
+
+    if (route === 'upload/batch') {
+      const { files } = await request.json();
+      if (!Array.isArray(files) || files.length === 0) return json({ error: 'No files provided' }, 400);
+      const buckets = { injuries: [], stats: [], pitches: [] };
+      const results = [];
+      for (const f of files) {
+        try {
+          const type = (f.type && ['injuries', 'stats', 'pitches'].includes(f.type)) ? f.type : sniffType(f.csv);
+          if (!type) { results.push({ name: f.name, type: null, count: 0, error: 'Could not detect CSV type' }); continue; }
+          const { records } = mapCSV(f.csv, type);
+          if (records.length === 0) { results.push({ name: f.name, type, count: 0, error: 'No valid rows' }); continue; }
+          buckets[type].push(...records);
+          results.push({ name: f.name, type, count: records.length });
+        } catch (err) {
+          results.push({ name: f.name, type: null, count: 0, error: err.message });
+        }
+      }
+      const totals = { injuries: 0, stats: 0, pitches: 0 };
+      for (const t of ['injuries', 'stats', 'pitches']) {
+        if (buckets[t].length) totals[t] = await storeBatch(db, workspaceId, t, buckets[t]);
+      }
+      return json({ results, totals });
     }
 
     if (route === 'preset/load' || route === 'sample/load') {

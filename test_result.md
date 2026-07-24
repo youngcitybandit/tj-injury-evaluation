@@ -130,8 +130,7 @@ backend:
         -working: true
         -agent: "main"
         -comment: "AI report and grounded chat both return real Claude output; chat correctly cited Release point drift 108 flags 69.7% from dataset context."
-  - task: "Record CRUD (create/update/delete individual injury/stat/pitch records)"
-    implemented: true
+  - task: "Record CRUD (create/update/delete individual injury/stat/pitch records)"    implemented: true
     working: true
     file: "/app/app/api/[[...path]]/route.js"
     stuck_count: 0
@@ -141,9 +140,23 @@ backend:
         -working: "NA"
         -agent: "main"
         -comment: "New endpoints POST /api/record/create, /api/record/update, /api/record/delete. Records keyed by workspaceId+id (uuid). normalizeRecord coerces numeric fields per type."
+  - task: "Batch CSV upload (POST /api/upload/batch) with auto type detection + idempotent bulk dedupe"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js, /app/lib/csv.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "Accepts {files:[{name,csv}]}. sniffType auto-detects injuries/stats/pitches; unknown -> per-file error. Accumulates across files, storeBatch bulkWrite upsert deduped (injuries pitcher+date+type, stats pitcher+year, pitches pitcher+date+pitch_no). Same pitcher across multiple files accumulates; re-run idempotent."
         -working: true
         -agent: "testing"
         -comment: "FULLY TESTED: All 10 CRUD test cases passed (10/10). CREATE endpoints return uuid and correctly coerce numeric fields (games_missed=40 as int, year=2023, era=3.5, velocity=95.2, release_pos_x=1.5). UPDATE works correctly, returns {updated:true}, does not duplicate records. UPDATE non-existent id returns 404 with error. DELETE returns {deleted:true}, subsequent delete of same id returns {deleted:false}. Validation errors (invalid type, missing id) return 400. Workspace isolation verified - records in crud_ws do not appear in crud_ws_other."
+        -working: true
+        -agent: "testing"
+        -comment: "BATCH CSV UPLOAD FULLY TESTED - ALL 5 TEST CASES PASSED (5/5): ✅ Test 1 (Mixed batch auto-detection): 6 files in one request, auto-detected types correctly (inj.csv=injuries/2, inj_alt.csv=injuries/1 with alternate headers MLBID/Player Name/injury/Date, stats.csv=stats/1, pA.csv=pitches/3, pB.csv=pitches/2, mystery.csv=null with error 'Could not detect CSV type'). Totals correct: injuries=3, stats=1, pitches=5. ✅ Test 2 (Persistence + accumulation): GET /api/analysis confirmed counts (3 injuries, 1 stat, 5 pitches). Pitcher 900 has 5 pitch rows ACCUMULATED from pA.csv (3 pitches on 2024-04-01) and pB.csv (2 pitches on 2024-04-05) - files for same pitcher correctly accumulated, not overwritten. ✅ Test 3 (Idempotency): Re-uploaded exact same 6-file batch, counts UNCHANGED (injuries 3, stats 1, pitches 5), pitcher 900 still 5 pitches. Dedupe working correctly (injuries by pitcher_id+injury_date+injury_type, stats by pitcher_id+year, pitches by pitcher_id+game_date+pitch_no). ✅ Test 4 (Validation): Empty files array returns 400 'No files provided', missing files field returns 400 'No files provided'. ✅ Test 5 (Workspace isolation): Data in workspace 'batch_qa' does NOT appear in workspace 'batch_qa_other' (zero counts). All batch upload features working correctly."
   - task: "Settings & Sheet Persistence (GET /api/settings, POST /api/sheet/sync persistence)"
     implemented: true
     working: true
@@ -189,7 +202,7 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 6
+  test_sequence: 7
   run_ui: true
 
 test_plan:
@@ -324,3 +337,47 @@ agent_communication:
       - POST /api/sheet/sync (invalid URL): 400 in 32ms (expected error)
       
       CONCLUSION: Both new features working correctly. Export PDF generates correct filename format. Google Sheet UI shows/hides "Re-sync saved sheet" button appropriately based on saved state. Error handling is graceful with helpful messages. No critical issues found. Ready for user acceptance.
+    -agent: "testing"
+    -comment: >
+      BATCH CSV UPLOAD TESTING COMPLETE (test_sequence: 7) - ALL 5 TEST CASES PASSED (5/5):
+      
+      ✅ Test Case 1 (Mixed batch auto-detection): Sent 6 files in ONE request to POST /api/upload/batch. Results verified:
+      - inj.csv: type=injuries, count=2 (standard headers: mlbID, playerName, injuryType, injuryDate)
+      - inj_alt.csv: type=injuries, count=1 (ALTERNATE headers: MLBID, Player Name, injury, Date - flexible mapping working)
+      - stats.csv: type=stats, count=1 (player_id, first_name, last_name, year, p_game, p_formatted_ip, p_era, strikeout, walk, fastball_avg_speed, fastball_avg_spin)
+      - pA.csv: type=pitches, count=3 (pitcher 900, game_date 2024-04-01, 3 pitch rows)
+      - pB.csv: type=pitches, count=2 (pitcher 900, game_date 2024-04-05, 2 pitch rows - SAME pitcher, different date)
+      - mystery.csv: type=null, count=0, error="Could not detect CSV type" (header: foo,bar,baz)
+      - Totals correct: {injuries:3, stats:1, pitches:5}
+      
+      ✅ Test Case 2 (Persistence + ACCUMULATION): GET /api/analysis confirmed:
+      - counts.injuries=3, counts.stats=1, counts.pitches=5
+      - Pitcher 900 has 5 pitch rows total (3 from pA.csv + 2 from pB.csv)
+      - Files for SAME pitcher were ACCUMULATED across files, not overwritten
+      - Date breakdown: 2024-04-01 has 3 pitches, 2024-04-05 has 2 pitches
+      
+      ✅ Test Case 3 (IDEMPOTENCY): Re-uploaded exact same 6-file batch. GET /api/analysis shows:
+      - Counts UNCHANGED: injuries=3, stats=1, pitches=5
+      - Pitcher 900 still has 5 pitches (not duplicated to 10)
+      - Dedupe keys working correctly:
+        * injuries: pitcher_id + injury_date + injury_type
+        * stats: pitcher_id + year
+        * pitches: pitcher_id + game_date + pitch_no
+      
+      ✅ Test Case 4 (Validation):
+      - POST /api/upload/batch with {"files":[]} returns 400 "No files provided"
+      - POST /api/upload/batch with {} (no files field) returns 400 "No files provided"
+      
+      ✅ Test Case 5 (Workspace isolation):
+      - Data in workspace "batch_qa" does NOT appear in workspace "batch_qa_other"
+      - GET /api/analysis with x-workspace-id:batch_qa_other returns zero counts (injuries=0, stats=0, pitches=0)
+      
+      CRITICAL FEATURES VERIFIED:
+      - Auto type detection (sniffType) working for injuries/stats/pitches
+      - Flexible column mapping handles alternate headers (MLBID, Player Name, injury, Date)
+      - Accumulation across files for same pitcher (pitcher 900 from pA.csv + pB.csv = 5 total pitches)
+      - Idempotent bulk dedupe (storeBatch with bulkWrite upsert)
+      - Per-file error handling (mystery.csv returns error without failing entire batch)
+      - Workspace isolation (x-workspace-id header)
+      
+      All batch CSV upload features working correctly. No critical issues found.

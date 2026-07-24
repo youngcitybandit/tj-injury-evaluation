@@ -45,6 +45,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null);
+  const [batchResults, setBatchResults] = useState(null);
+  const batchRef = useRef(null);
   const [sheetUrl, setSheetUrl] = useState('');
   const [savedSheet, setSavedSheet] = useState('');
   const [lastSynced, setLastSynced] = useState(null);
@@ -92,6 +94,34 @@ export default function App() {
     setBusy(false);
   };
 
+  const handleBatch = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    setBusy(true); setStatus(null); setBatchResults([]);
+    const all = [];
+    const totals = { injuries: 0, stats: 0, pitches: 0 };
+    const CHUNK = 6;
+    try {
+      for (let i = 0; i < files.length; i += CHUNK) {
+        const group = files.slice(i, i + CHUNK);
+        const payload = await Promise.all(group.map(async (f) => ({ name: f.name, csv: await f.text() })));
+        const r = await api('upload/batch', { method: 'POST', body: JSON.stringify({ files: payload }) });
+        if (r.error) group.forEach((f) => all.push({ name: f.name, error: r.error }));
+        else {
+          all.push(...r.results);
+          ['injuries', 'stats', 'pitches'].forEach((k) => { totals[k] += r.totals?.[k] || 0; });
+        }
+        setBatchResults([...all]);
+        setStatus({ type: 'ok', msg: `Uploading… ${Math.min(i + CHUNK, files.length)}/${files.length} files` });
+      }
+      const parts = Object.entries(totals).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${k}`).join(', ');
+      setStatus({ type: 'ok', msg: `Done. Imported ${parts || 'no records'} from ${files.length} file(s).` });
+      await refresh();
+    } catch (e) { setStatus({ type: 'error', msg: e.message }); }
+    if (batchRef.current) batchRef.current.value = '';
+    setBusy(false);
+  };
+
   const loadPreset = async (route, label) => {
     setBusy(true); setStatus(null);
     const r = await api(route, { method: 'POST', body: JSON.stringify({}) });
@@ -114,8 +144,7 @@ export default function App() {
     setBusy(false);
   };
 
-  const clearData = async () => {
-    setBusy(true);
+  const clearData = async () => {    setBusy(true);
     await api('clear', { method: 'DELETE' });
     setStatus({ type: 'ok', msg: 'Saved data cleared.' });
     await refresh();
@@ -151,6 +180,24 @@ export default function App() {
             </div>
           </CardHeader>
           <CardContent className="space-y-6">
+            <div className="rounded-lg border-2 border-dashed border-primary/40 p-4 bg-primary/5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-medium"><Upload className="h-4 w-4" /> Batch Upload — select many CSVs at once (type auto-detected)</div>
+              <p className="text-xs text-muted-foreground">Pick multiple files in one go. Each file is auto-detected as injury, game/pitch, or season-stats data and imported with de-duplication. Great for lots of files.</p>
+              <Input ref={batchRef} type="file" accept=".csv,text/csv" multiple disabled={busy} onChange={(e) => handleBatch(e.target.files)} />
+              {batchResults && batchResults.length > 0 && (
+                <div className="max-h-48 overflow-y-auto rounded-md border bg-background divide-y">
+                  {batchResults.map((r, i) => (
+                    <div key={i} className="flex items-center justify-between px-3 py-1.5 text-xs">
+                      <span className="truncate mr-2">{r.name}</span>
+                      {r.error
+                        ? <Badge variant="outline" className="text-red-600 border-red-200 shrink-0">{r.error}</Badge>
+                        : <Badge className="bg-green-100 text-green-800 shrink-0">{r.type} · {r.count} rows</Badge>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="grid md:grid-cols-3 gap-6">
               <UploadBox label="Injury Data CSV" cols="mlbID, playerName, injuryType, injuryDate, ageAtInjury, gamesMissed, severity, team, position" loaded={loaded.injuries} inputRef={injRef} onPick={(f) => uploadFile('injuries', f)} disabled={busy} />
               <UploadBox label="Statistics CSV (Savant)" cols="player_id, first_name, last_name, year, player_age, p_game, p_formatted_ip, p_era, strikeout, walk, fastball_avg_speed, fastball_avg_spin" loaded={loaded.stats} inputRef={statRef} onPick={(f) => uploadFile('stats', f)} disabled={busy} />
